@@ -1,0 +1,396 @@
+import { dateLocale, numberLocale, t } from './i18n.js'
+
+export const currency = '₴'
+
+export const ChargerStates = Object.freeze([
+    { label: 'Power up', tone: 'idle' },
+    { label: 'Self-test', tone: 'idle' },
+    { label: 'Standby', tone: 'idle' },
+    { label: 'Car connected', tone: 'ready' },
+    { label: 'Charging', tone: 'charging' },
+    { label: 'Charge complete', tone: 'complete' },
+    { label: 'Disabled', tone: 'paused' },
+    { label: 'Error', tone: 'error' },
+])
+
+export const LimitReasons = Object.freeze([
+    'No limits',
+    'Limited by user',
+    'Limited by energy',
+    'Limited by time',
+    'Limited by cost',
+    'Limited by schedule 1',
+    'Schedule 1 energy cap',
+    'Limited by schedule 2',
+    'Schedule 2 energy cap',
+    'External limit',
+    'Limited by adaptive mode',
+])
+
+export const ErrorReasons = Object.freeze([
+    'No error',
+    'Protective earth fault',
+    'Leakage high',
+    'Relay fault',
+    'Leakage low',
+    'Relay overheating',
+    'Plug overheating',
+    'Pilot fault',
+    'Undervoltage',
+    'Diode fault',
+    'Overcurrent',
+    'Interface timeout',
+    'Application error',
+    'GFCI test failed',
+    'Overvoltage',
+])
+
+export const AdaptiveModes = Object.freeze({
+    1: { key: 'voltage', label: 'Voltage' },
+    2: { key: 'auto', label: 'Auto' },
+    3: { key: 'power', label: 'Power' },
+})
+
+export const RateNames = Object.freeze(['Primary rate', 'Rate 2', 'Rate 3'])
+
+const errorState = 7
+const minutesPerDay = 1440
+const secondsPerDay = 86_400
+const sensorMissingBelow = -50
+const liveMatchToleranceSeconds = 180
+const numberFormats = new Map()
+const dateFormats = new Map()
+
+function isNumber(value) {
+    return typeof value === 'number' && Number.isFinite(value)
+}
+
+function pad(value) {
+    return String(value).padStart(2, '0')
+}
+
+export function formatNumber(value, digits) {
+    if (!isNumber(value)) return '—'
+    const key = `${numberLocale()}:${digits}`
+    let format = numberFormats.get(key)
+    if (!format) {
+        format = new Intl.NumberFormat(numberLocale(), { minimumFractionDigits: digits, maximumFractionDigits: digits })
+        numberFormats.set(key, format)
+    }
+    return format.format(value)
+}
+
+export function formatDuration(totalSeconds) {
+    if (!isNumber(totalSeconds) || totalSeconds < 0) return '—'
+    const seconds = Math.floor(totalSeconds)
+    return `${Math.floor(seconds / 3600)}:${pad(Math.floor((seconds % 3600) / 60))}:${pad(seconds % 60)}`
+}
+
+export function formatHoursMinutes(totalSeconds) {
+    if (!isNumber(totalSeconds) || totalSeconds < 0) return '—'
+    const minutes = Math.round(totalSeconds / 60)
+    return t('{hours} h {minutes} min', { hours: Math.floor(minutes / 60), minutes: pad(minutes % 60) })
+}
+
+export function toMinutes(value) {
+    if (isNumber(value)) return ((Math.round(value) % minutesPerDay) + minutesPerDay) % minutesPerDay
+    const match = typeof value === 'string' ? /^(\d{1,2}):(\d{2})/.exec(value) : null
+    return match ? (Number(match[1]) * 60 + Number(match[2])) % minutesPerDay : 0
+}
+
+export function formatClock(value) {
+    const minutes = toMinutes(value)
+    return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`
+}
+
+export function formatWindow(start, stop) {
+    const from = toMinutes(start)
+    const to = toMinutes(stop)
+    return from === to ? t('No window set') : `${formatClock(from)} – ${formatClock(to)}`
+}
+
+export function splitWindow(start, stop) {
+    if (start === stop) return []
+    if (start < stop) return [[start, stop]]
+    return [
+        [start, minutesPerDay],
+        [0, stop],
+    ]
+}
+
+export function signalStrength(rssi) {
+    if (!isNumber(rssi)) return { bars: 0, label: 'Unknown' }
+    if (rssi >= -55) return { bars: 4, label: 'Excellent' }
+    if (rssi >= -67) return { bars: 3, label: 'Good' }
+    if (rssi >= -75) return { bars: 2, label: 'Fair' }
+    if (rssi >= -85) return { bars: 1, label: 'Weak' }
+    return { bars: 0, label: 'Very weak' }
+}
+
+function readTemperature(value) {
+    return isNumber(value) && value >= sensorMissingBelow ? formatNumber(value, 0) : t('N/A')
+}
+
+function timeZoneLabel(offset) {
+    if (!isNumber(offset)) return ''
+    return offset >= 0 ? `UTC+${offset}` : `UTC−${Math.abs(offset)}`
+}
+
+function chargerSecondsOfDay(systemTime) {
+    return isNumber(systemTime) ? ((systemTime % secondsPerDay) + secondsPerDay) % secondsPerDay : 0
+}
+
+function withUnit(value, digits, unit) {
+    return t(`{value} ${unit}`, { value: formatNumber(value, digits) })
+}
+
+function plugLabel(pilot) {
+    if (pilot === 1 || pilot === 2) return t('Car plugged in')
+    if (pilot === 0) return t('No car plugged in')
+    return t('Plug state unknown')
+}
+
+export function toView(raw) {
+    const state = ChargerStates[raw.state] ?? { label: 'Unknown state {state}', tone: 'idle' }
+    const reasons = raw.state === errorState ? ErrorReasons : LimitReasons
+    const rates = [raw.tarif, raw.tarifAValue, raw.tarifBValue].map((hundredths) => hundredths / 100)
+    const activeRate = isNumber(raw.activeTarif) && raw.activeTarif in rates ? raw.activeTarif : 0
+    const signal = signalStrength(raw.RSSI)
+    const sessionHours = raw.sessionTime / 3600
+    const averagePower = sessionHours >= 1 / 60 ? raw.sessionEnergy / sessionHours : undefined
+    const adaptive = AdaptiveModes[raw.aiStatus]
+    const clockMinutes = Math.floor(chargerSecondsOfDay(raw.systemTime) / 60)
+
+    return {
+        tone: state.tone,
+        plugged: raw.pilot === 1 || raw.pilot === 2,
+        sessionActive: raw.sessionStarted === 1,
+        cloudConnected: raw.ocppconnected === 1,
+        signalBars: signal.bars,
+        activeRate,
+        clockUnavailable: Boolean(raw.timeMsg),
+        numbers: {
+            powerKw: raw.powerMeas / 1000,
+            currentA: raw.curMeas1,
+            voltageV: raw.voltMeas1,
+            limitA: raw.currentSet,
+            minA: raw.minCurrent,
+            maxA: raw.curDesign,
+        },
+        text: {
+            stateLabel: t(state.label, { state: raw.state }),
+            detail: raw.subState in reasons ? t(reasons[raw.subState]) : t('Code {code}', { code: raw.subState }),
+            plugLabel: plugLabel(raw.pilot),
+            power: formatNumber(raw.powerMeas / 1000, 2),
+            current: formatNumber(raw.curMeas1, 1),
+            voltage: formatNumber(raw.voltMeas1, 0),
+            limit: formatNumber(raw.currentSet, 0),
+            minCurrent: formatNumber(raw.minCurrent, 0),
+            maxCurrent: formatNumber(raw.curDesign, 0),
+            relayTemp: readTemperature(raw.temperature1),
+            plugTemp: readTemperature(raw.temperature2),
+            earth: raw.ground === 1 ? t('OK') : t('Not detected'),
+            leakage: formatNumber(raw.leakValue, 1),
+            sessionTitle: raw.sessionStarted === 1 ? t('This session') : t('Last session'),
+            sessionEnergy: formatNumber(raw.sessionEnergy, 2),
+            sessionDuration: formatDuration(raw.sessionTime),
+            sessionStart:
+                raw.sessionStarted === 1 && isNumber(raw.sessionTime)
+                    ? formatClock(Math.floor((chargerSecondsOfDay(raw.systemTime) - raw.sessionTime) / 60))
+                    : '—',
+            sessionCost: formatNumber(raw.sessionMoney, 2),
+            sessionAvgPower: formatNumber(averagePower, 2),
+            rateName: t(RateNames[activeRate]),
+            rateValue: formatNumber(rates[activeRate], 2),
+            rate1: formatNumber(rates[0], 2),
+            rate2: formatNumber(rates[1], 2),
+            rate3: formatNumber(rates[2], 2),
+            rate2Window: formatWindow(raw.tarifAStart, raw.tarifAStop),
+            rate3Window: formatWindow(raw.tarifBStart, raw.tarifBStop),
+            totalEnergy: formatNumber(raw.totalEnergy, 1),
+            counterAEnergy: formatNumber(raw.IEM1, 1),
+            counterACost: formatNumber(raw.IEM1_money, 2),
+            counterBEnergy: formatNumber(raw.IEM2, 1),
+            counterBCost: formatNumber(raw.IEM2_money, 2),
+            timeLimit: formatHoursMinutes(raw.timeLimit),
+            energyLimit: withUnit(raw.energyLimit, 1, 'kWh'),
+            moneyLimit: `${formatNumber(raw.moneyLimit, 2)} ${currency}`,
+            sh1Current: withUnit(raw.sh1CurrentValue, 0, 'A'),
+            sh1Energy: withUnit(raw.sh1EnergyValue, 1, 'kWh'),
+            sh2Current: withUnit(raw.sh2CurrentValue, 0, 'A'),
+            sh2Energy: withUnit(raw.sh2EnergyValue, 1, 'kWh'),
+            adaptiveStatus: t(adaptive?.label ?? 'Off'),
+            adaptiveVoltage: withUnit(raw.aiVoltage, 0, 'V'),
+            adaptiveCurrent: withUnit(raw.aiModecurrent, 0, 'A'),
+            adaptiveVoltageDrop: `${formatNumber(raw.aiVoltageDrop, 0)} %`,
+            adaptivePowerDrop: withUnit(raw.aiPowerDrop, 0, 'W'),
+            minVoltage: withUnit(raw.minVoltage, 0, 'V'),
+            manufacturer: raw.manufacturer ?? '',
+            model: raw.model ?? t('Charger'),
+            serial: raw.serialNum || raw.stationId || '—',
+            firmwareMain: raw.verFWMain?.trim() || '—',
+            firmwareWifi: raw.verFWWifi?.trim() || '—',
+            firmwareChecksum: raw.fwCRC32 || '—',
+            address: raw.STA_IP_Addres || '—',
+            signal: t('{label} · {rssi} dBm', { label: t(signal.label), rssi: formatNumber(raw.RSSI, 0) }),
+            cloud: raw.ocppconnected === 1 ? t('Connected') : t('Not connected'),
+            clock: formatClock(clockMinutes),
+            timeZone: timeZoneLabel(raw.timeZone),
+            battery: formatNumber(raw.vBat, 2),
+        },
+        controls: {
+            charging: raw.evseEnabled === 1 ? 'paused' : 'allowed',
+            currentSet: raw.currentSet,
+            ignoreLimits: raw.suspendLimits === 1,
+            oneCharge: raw.oneCharge === 1,
+            timeLimitEnabled: raw.timeLimitS === 1,
+            energyLimitEnabled: raw.energyLimitS === 1,
+            moneyLimitEnabled: raw.moneyLimitS === 1,
+            sh1Enabled: raw.sh1Enabled === 1,
+            sh1Start: formatClock(raw.sh1Start),
+            sh1Stop: formatClock(raw.sh1Stop),
+            sh1CurrentEnabled: raw.sh1CurrentEnable === 1,
+            sh1EnergyEnabled: raw.sh1EnergyEnable === 1,
+            sh2Enabled: raw.sh2Enabled === 1,
+            sh2Start: formatClock(raw.sh2Start),
+            sh2Stop: formatClock(raw.sh2Stop),
+            sh2CurrentEnabled: raw.sh2CurrentEnable === 1,
+            sh2EnergyEnabled: raw.sh2EnergyEnable === 1,
+            rate2Enabled: raw.tarifAEnable === 1,
+            rate3Enabled: raw.tarifBEnable === 1,
+            adaptiveEnabled: Boolean(adaptive),
+            adaptiveMode: adaptive?.key ?? '',
+            rotateDisplay: raw.displayOrientation === 1,
+            timerType: isNumber(raw.timerType) ? String(raw.timerType) : '',
+            chargerLanguage: isNumber(raw.lang) ? String(raw.lang) : '',
+            cloudEnabled: raw.ocppEnabled === 1,
+            cloudOfflineStart: raw.ocppOfflineAva === 1,
+        },
+        timeline: {
+            now: clockMinutes,
+            rates: [
+                {
+                    name: t('Rate 2'),
+                    value: formatNumber(rates[1], 2),
+                    start: toMinutes(raw.tarifAStart),
+                    stop: toMinutes(raw.tarifAStop),
+                    enabled: raw.tarifAEnable === 1,
+                },
+                {
+                    name: t('Rate 3'),
+                    value: formatNumber(rates[2], 2),
+                    start: toMinutes(raw.tarifBStart),
+                    stop: toMinutes(raw.tarifBStop),
+                    enabled: raw.tarifBEnable === 1,
+                },
+            ],
+            schedules: [
+                { name: t('Schedule 1'), start: toMinutes(raw.sh1Start), stop: toMinutes(raw.sh1Stop), enabled: raw.sh1Enabled === 1 },
+                { name: t('Schedule 2'), start: toMinutes(raw.sh2Start), stop: toMinutes(raw.sh2Stop), enabled: raw.sh2Enabled === 1 },
+            ],
+        },
+    }
+}
+
+export function clockDrift(systemTime, nowMs, deviceOffsetMinutes) {
+    if (!isNumber(systemTime) || !isNumber(nowMs) || !isNumber(deviceOffsetMinutes)) return null
+    return systemTime - (nowMs / 1000 - deviceOffsetMinutes * 60)
+}
+
+export function describeClockDrift(driftSeconds, toleranceSeconds = 300) {
+    if (!isNumber(driftSeconds) || Math.abs(driftSeconds) < toleranceSeconds) return ''
+    const minutes = Math.round(Math.abs(driftSeconds) / 60)
+    const hours = Math.floor(minutes / 60)
+    const rest = minutes % 60
+    const amount =
+        hours === 0 ? t('{minutes} min', { minutes: rest }) : rest === 0 ? t('{hours} h', { hours }) : t('{hours} h {minutes} min', { hours, minutes: rest })
+    return driftSeconds > 0 ? t('{amount} ahead of this device', { amount }) : t('{amount} behind this device', { amount })
+}
+
+export function liveSessionStart(raw) {
+    if (!raw || raw.sessionStarted !== 1 || !isNumber(raw.sessionTime)) return null
+    return (((chargerSecondsOfDay(raw.systemTime) - raw.sessionTime) % secondsPerDay) + secondsPerDay) % secondsPerDay
+}
+
+function formatDay(month, day) {
+    if (!isNumber(month) || !isNumber(day) || month < 1 || month > 12) return '—'
+    const key = dateLocale()
+    let format = dateFormats.get(key)
+    if (!format) {
+        format = new Intl.DateTimeFormat(key, { day: 'numeric', month: 'short' })
+        dateFormats.set(key, format)
+    }
+    return format.format(new Date(2000, month - 1, day))
+}
+
+function circularDistance(first, second) {
+    const distance = Math.abs(first - second) % secondsPerDay
+    return Math.min(distance, secondsPerDay - distance)
+}
+
+export function toSessions(log, { liveStart = null } = {}) {
+    if (!Array.isArray(log)) return []
+    const largest = Math.max(0, ...log.map((entry) => (isNumber(entry.s_enrg) ? entry.s_enrg : 0)))
+
+    return log.map((entry, index) => {
+        const startSeconds = entry.log_hh * 3600 + entry.log_mm * 60 + entry.log_sec
+        return {
+            date: formatDay(entry.log_mnth, entry.log_dd),
+            time: `${pad(entry.log_hh)}:${pad(entry.log_mm)}`,
+            duration: formatDuration(entry.s_hh * 3600 + entry.s_mm * 60 + entry.s_sec),
+            energyKwh: entry.s_enrg,
+            costValue: entry.s_cost,
+            energy: formatNumber(entry.s_enrg, 2),
+            cost: formatNumber(entry.s_cost, 2),
+            share: largest > 0 && isNumber(entry.s_enrg) ? entry.s_enrg / largest : 0,
+            live: index === 0 && liveStart !== null && circularDistance(startSeconds, liveStart) <= liveMatchToleranceSeconds,
+        }
+    })
+}
+
+export function summarizeSessions(sessions) {
+    const energy = sessions.reduce((sum, session) => sum + (isNumber(session.energyKwh) ? session.energyKwh : 0), 0)
+    const cost = sessions.reduce((sum, session) => sum + (isNumber(session.costValue) ? session.costValue : 0), 0)
+    return { count: sessions.length, energy: formatNumber(energy, 1), cost: formatNumber(cost, 2) }
+}
+
+const networkSlotTitles = Object.freeze(['Primary Wi-Fi', 'Second Wi-Fi', 'Third Wi-Fi'])
+function passwordField(isSaved, whenMissing) {
+    return { value: '', placeholder: isSaved ? t('•••••••• saved') : t(whenMissing) }
+}
+
+function addressField(value, staticIp) {
+    return { value, placeholder: staticIp ? t('Not set') : 'DHCP' }
+}
+
+export function toNetworkView(settings) {
+    return {
+        unitMac: settings.unitMac || '—',
+        fields: {
+            stationEnabled: { checked: settings.stationEnabled },
+            broadcast: { value: settings.hotspot.broadcast },
+            hotspotName: { value: settings.hotspot.name, placeholder: t('Charger default') },
+            hotspotPassword: passwordField(settings.hotspot.passwordSet, 'Charger default'),
+            netmask: { value: settings.addressing.netmask, placeholder: t('Automatic') },
+            dns1: { value: settings.addressing.dns1, placeholder: t('Automatic') },
+            dns2: { value: settings.addressing.dns2, placeholder: t('Automatic') },
+            username: { value: settings.pageAccess.username, placeholder: t('No login') },
+            pagePassword: passwordField(settings.pageAccess.passwordSet, 'No password'),
+        },
+        slots: settings.networks.map((network, index) => ({
+            title: index in networkSlotTitles ? t(networkSlotTitles[index]) : t('Wi-Fi {slot}', { slot: network.slot }),
+            state: network.name ? '' : t('Not set'),
+            empty: !network.name,
+            fields: {
+                name: { value: network.name, placeholder: t('Not set') },
+                password: passwordField(network.passwordSet, 'No password'),
+                autoConnect: { checked: network.autoConnect },
+                staticIp: { checked: network.staticIp },
+                address: addressField(network.address, network.staticIp),
+                gateway: addressField(network.gateway, network.staticIp),
+                bindToRouter: { checked: network.bindToRouter },
+                routerMac: { value: network.routerMac, placeholder: t('Any router') },
+            },
+        })),
+    }
+}
