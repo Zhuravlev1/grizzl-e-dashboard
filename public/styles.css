@@ -1704,7 +1704,7 @@ a.ghost-button:hover { border-color: var(--muted); color: var(--ink); }
 .history-session-when { display: grid; }
 .history-session-energy { font: 700 26px/1 var(--display); text-align: right; }
 .history-session-energy small { margin-left: 4px; color: var(--muted); font: 500 10px var(--mono); }
-.history-session[data-open='true'] .history-session-energy { color: var(--volt-ink); }
+.history-session[data-live='true'] .history-session-energy { color: var(--volt-ink); }
 
 .history-session-facts,
 .history-session-how { grid-column: 1 / -1; margin: 0; }

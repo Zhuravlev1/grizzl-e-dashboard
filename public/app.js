@@ -684,19 +684,13 @@ async function refreshSessions() {
 function historySessionRow(session) {
     const when = element('div', 'history-session-when', [
         element('span', 'session-date', session.day),
-        element('span', 'session-time', `${session.start} → ${session.open ? '…' : session.end}`),
+        element('span', 'session-time', `${session.start} → ${session.end}`),
     ])
-    const measured = session.energyKwh !== null
-    const energy = element('div', 'history-session-energy', measured ? [session.energy, element('small', undefined, t('kWh'))] : [])
-    const facts = element('p', 'history-session-facts', [
-        element('span', undefined, session.duration),
-        ...(measured
-            ? [element('span', undefined, t('peak {value}', { value: session.peakPower })), element('span', undefined, t('lowest {value}', { value: session.lowestVoltage }))]
-            : [element('span', undefined, t('No meter reading logged'))]),
-    ])
+    const energy = element('div', 'history-session-energy', session.energyKwh !== null ? [session.energy, element('small', undefined, t('kWh'))] : [])
+    const facts = element('p', 'history-session-facts', session.facts.map((fact) => element('span', undefined, fact)))
     const how = element('p', 'history-session-how', [session.startedBy, session.endedBy, session.lastReading].filter(Boolean).join(' · '))
     const row = element('li', 'history-session', [when, energy, facts, how])
-    row.dataset.open = String(session.open)
+    row.dataset.live = String(session.live)
     return row
 }
 
@@ -729,7 +723,7 @@ function renderHistory() {
         return
     }
 
-    const log = toEventLog(live.eventRows, { filter: live.eventFilter, page: live.eventPage })
+    const log = toEventLog(live.eventRows, { filter: live.eventFilter, page: live.eventPage, charging: live.raw?.sessionStarted === 1 })
     live.eventPage = log.page.index
     const { summary } = log
     dom.historyPeriod.textContent = summary.period

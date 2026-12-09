@@ -109,22 +109,73 @@ describe('toEventLog', () => {
             [
                 { id: '8480413', start: '10:07', end: '12:52', duration: '2 h 46 min', energy: '4.16', startedBy: 'Started from the app', endedBy: 'Ended at the charger' },
                 { id: '8480377', start: '10:02', end: '10:07', duration: '5 min', energy: '0.14', startedBy: 'Started from the app', endedBy: 'Stopped from the app' },
-                { id: '8457104', start: '00:40', end: '10:02', duration: '9 h 21 min', energy: '55.05', startedBy: 'Started from the app', endedBy: 'Ended while offline' },
+                { id: '8457104', start: '00:40', end: '10:02', duration: '9 h 21 min', energy: '55.05', startedBy: 'Started from the app', endedBy: 'Ended without a cloud connection' },
             ],
         )
     })
 
     it('says when the last reading of a session that ended offline was taken', () => {
         const overnight = log.sessions.find((session) => session.id === '8457104')
-        assert.equal(overnight.lastReading, 'Last reading at 08:57')
+        assert.equal(overnight.lastReading, 'energy as of 08:57')
         assert.equal(overnight.lowestVoltage, '184 V')
         assert.equal(overnight.peakPower, '7.1 kW')
+    })
+
+    it('says in a few words how each session went', () => {
+        const byId = Object.fromEntries(log.sessions.map((session) => [session.id, session.facts]))
+        assert.deepEqual(byId['8480413'], ['2 h 46 min', 'power up to 6.5 kW', 'voltage down to 197 V'])
+    })
+
+    for (const { case: name, readings, facts } of [
+        { case: 'logged no reading', readings: [], facts: ['6 min', 'No energy logged'] },
+        { case: 'took no energy', readings: [{ at: '2026-12-09T10:03:00', energy: 2, power: 0, volts: [224, 0, 0] }], facts: ['6 min', 'The car did not charge'] },
+    ]) {
+        it(`says so when a session ${name}`, () => {
+            const ended = toEventLog(
+                [
+                    entry('RX', 'StartTransaction', ['Accepted', '', '7']),
+                    ...readings.map((reading) => entry('TX', 'MeterValues', ['', '', '7'], reading)),
+                    entry('RX', 'StopTransaction', ['', '', '7'], { at: '2026-12-09T10:06:00' }),
+                ],
+                { now },
+            )
+            assert.deepEqual(ended.sessions[0].facts, facts)
+        })
+    }
+
+    it('shows the newest open session as ongoing while the charger has a session', () => {
+        const rows = [entry('RX', 'StartTransaction', ['Accepted', '', '42'], { at: '2026-12-09T14:20:00' })]
+        const [charging] = toEventLog(rows, { now, charging: true }).sessions
+        assert.deepEqual(
+            { live: charging.live, end: charging.end, endedBy: charging.endedBy, facts: charging.facts },
+            { live: true, end: 'now', endedBy: 'Ongoing', facts: ['40 min', 'No energy logged yet'] },
+        )
+        const [idle] = toEventLog(rows, { now, charging: false }).sessions
+        assert.deepEqual({ live: idle.live, end: idle.end, endedBy: idle.endedBy }, { live: false, end: '…', endedBy: 'End not logged' })
+    })
+
+    it('never calls an older open session ongoing', () => {
+        const sessions = toEventLog(
+            [
+                entry('RX', 'StartTransaction', ['Accepted', '', '41'], { at: '2026-12-09T09:00:00' }),
+                entry('RX', 'StartTransaction', ['Accepted', '', '42'], { at: '2026-12-09T10:00:00' }),
+                entry('RX', 'StopTransaction', ['', '', '42'], { at: '2026-12-09T11:00:00' }),
+            ],
+            { now, charging: true },
+        ).sessions
+        assert.deepEqual(
+            sessions.map(({ id, live }) => ({ id, live })),
+            [
+                { id: '42', live: false },
+                { id: '41', live: false },
+            ],
+        )
     })
 
     it('marks a session with no end as not ended', () => {
         const started = toEventLog([entry('RX', 'StartTransaction', ['Accepted', '', '42'])], { now })
         assert.equal(started.sessions[0].open, true)
-        assert.equal(started.sessions[0].endedBy, 'No end logged yet')
+        assert.equal(started.sessions[0].endedBy, 'End not logged')
         assert.equal(started.sessions[0].startedBy, 'Started at the charger')
     })
 

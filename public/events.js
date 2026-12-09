@@ -34,9 +34,12 @@ const SessionStarts = Object.freeze({
 const SessionEnds = Object.freeze({
     app: 'Stopped from the app',
     charger: 'Ended at the charger',
-    offline: 'Ended while offline',
-    open: 'No end logged yet',
+    offline: 'Ended without a cloud connection',
+    open: 'End not logged',
+    live: 'Ongoing',
 })
+
+const idleEnergyWh = 5
 
 const unknownDay = 'unknown'
 const appStartWindowMs = 5 * 60_000
@@ -242,31 +245,45 @@ export function formatDayKey(key, now) {
     return format.format(day)
 }
 
-function toSessionView(session, now) {
+function sessionFacts({ duration, energyWh, peakPower, lowestVoltage, live }) {
+    const facts = duration ? [duration] : []
+    if (!isNumber(energyWh)) return [...facts, live ? t('No energy logged yet') : t('No energy logged')]
+    if (energyWh < idleEnergyWh) return [...facts, t('The car did not charge')]
+    if (peakPower !== '—') facts.push(t('power up to {value}', { value: peakPower }))
+    if (lowestVoltage !== '—') facts.push(t('voltage down to {value}', { value: lowestVoltage }))
+    return facts
+}
+
+function toSessionView(session, now, { live = false } = {}) {
     const { readings } = session
     const energyWh = extreme(readings, (entry) => entry.energy, Math.max)
     const startMs = timeOf(session.startAt)
-    const endMs = timeOf(session.endAt)
+    const endMs = live ? now : timeOf(session.endAt)
     const lastReadingAt = readings.at(-1)?.at ?? null
+    const duration = startMs !== null && endMs !== null && endMs >= startMs ? formatSpan(endMs - startMs) : ''
+    const peakPower = withUnit(extreme(readings, (entry) => entry.power, Math.max), 1, 'kW')
+    const lowestVoltage = withUnit(
+        extreme(readings, (entry) => (entry.volts[0] > 0 ? entry.volts[0] : null), Math.min),
+        0,
+        'V',
+    )
     return {
         id: session.id,
         day: session.startAt ? formatDayKey(session.startAt.slice(0, 10), now) : t('Time unknown'),
         start: clockOf(session.startAt) ?? '—',
-        end: clockOf(session.endAt) ?? '—',
+        end: live ? t('now') : (clockOf(session.endAt) ?? '…'),
         open: session.endedBy === null,
-        duration: startMs !== null && endMs !== null && endMs >= startMs ? formatSpan(endMs - startMs) : '—',
+        live,
+        duration,
         energyKwh: isNumber(energyWh) ? energyWh / 1000 : null,
         energy: isNumber(energyWh) ? formatNumber(energyWh / 1000, 2) : '—',
-        peakPower: withUnit(extreme(readings, (entry) => entry.power, Math.max), 1, 'kW'),
+        peakPower,
         peakCurrent: withUnit(extreme(readings, (entry) => entry.amps[0], Math.max), 0, 'A'),
-        lowestVoltage: withUnit(
-            extreme(readings, (entry) => (entry.volts[0] > 0 ? entry.volts[0] : null), Math.min),
-            0,
-            'V',
-        ),
-        lastReading: session.endedBy === 'offline' && lastReadingAt ? t('Last reading at {time}', { time: clockOf(lastReadingAt) }) : '',
+        lowestVoltage,
+        facts: sessionFacts({ duration, energyWh, peakPower, lowestVoltage, live }),
+        lastReading: session.endedBy === 'offline' && lastReadingAt ? t('energy as of {time}', { time: clockOf(lastReadingAt) }) : '',
         startedBy: session.startedBy ? t(SessionStarts[session.startedBy]) : t('Start not logged'),
-        endedBy: t(SessionEnds[session.endedBy ?? 'open']),
+        endedBy: t(SessionEnds[live ? 'live' : (session.endedBy ?? 'open')]),
     }
 }
 
@@ -353,7 +370,7 @@ function toPage(days, page, pageSize) {
     }
 }
 
-export function toEventLog(rows, { filter = EventFilters.Key, now = Date.now(), page = 0, pageSize = eventsPerPage } = {}) {
+export function toEventLog(rows, { filter = EventFilters.Key, now = Date.now(), page = 0, pageSize = eventsPerPage, charging = false } = {}) {
     const entries = Array.isArray(rows) ? rows : []
     const sessions = collectSessions(entries)
     const keys = dayKeys(entries)
@@ -373,7 +390,7 @@ export function toEventLog(rows, { filter = EventFilters.Key, now = Date.now(), 
         if (filter === EventFilters.Key && !description.key) return
         add(keys[index], { ...description, at: entry.at })
     })
-    const sessionViews = sessions.map((session) => toSessionView(session, now)).reverse()
+    const sessionViews = [...sessions].reverse().map((session, index) => toSessionView(session, now, { live: charging && index === 0 && session.endedBy === null }))
     const totalEnergy = sessionViews.reduce((sum, session) => sum + (session.energyKwh ?? 0), 0)
     const allDays = [...days.entries()].reverse().map(([key, items]) => {
         const views = collapse(items).map(toItemView).reverse()
