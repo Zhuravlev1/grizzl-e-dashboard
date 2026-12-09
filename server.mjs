@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import { createChargeStore, createRecorder } from './charges.mjs'
+import { CounterActions, createCounterStore } from './counters.mjs'
 import { createCharger, UpstreamError } from './charger.mjs'
 import { parseEventLog } from './events.mjs'
 import { toNetworkSettings, toScanResults } from './network.mjs'
@@ -55,7 +56,14 @@ const network = cachedUpstream('/init', 30_000, toNetworkSettings)
 const eventLog = cachedUpstream('/getLogData', 60_000, (text) => text, (path) => charger.readText(path, { timeoutMs: eventLogTimeoutMs }))
 const caches = [status, sessions, network]
 const charges = createChargeStore(config.dbFile, { intervalMs: config.recordIntervalMs })
-const recorder = createRecorder({ store: charges, read: status, intervalMs: config.recordIntervalMs, log: console.log })
+const counters = createCounterStore(config.dbFile)
+const recorder = createRecorder({ store: charges, read: watchedStatus, intervalMs: config.recordIntervalMs, log: console.log })
+
+async function watchedStatus() {
+    const result = await status()
+    counters.observe(result.data)
+    return result
+}
 
 let writeQueue = Promise.resolve()
 
@@ -197,6 +205,10 @@ async function runAction(body) {
         for (const write of writes) await send(write)
     })
     invalidateAll()
+    if (Object.hasOwn(CounterActions, body.name)) {
+        const fresh = await status().catch(() => null)
+        if (fresh) counters.mark(CounterActions[body.name], fresh.data)
+    }
     return { body: { saved: true } }
 }
 
@@ -291,7 +303,13 @@ function eventLogFileName(fetchedAt) {
 }
 
 const routes = new Map([
-    ['GET /api/status', async () => ({ body: { ...(await status()), charger: charger.origin } })],
+    [
+        'GET /api/status',
+        async () => {
+            const result = await status()
+            return { body: { ...result, charger: charger.origin, counterResets: counters.since(result.data) } }
+        },
+    ],
     [
         'GET /api/events',
         async () => {

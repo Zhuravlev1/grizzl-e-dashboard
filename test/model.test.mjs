@@ -6,6 +6,7 @@ import {
     adaptiveVoltageFloor,
     clockDrift,
     describeClockDrift,
+    describeCounterReset,
     deviceClock,
     formatDuration,
     liveSessionStart,
@@ -247,6 +248,20 @@ describe('clock drift', () => {
     it('says nothing when the charger sends no clock', () => {
         assert.equal(describeClockDrift(clockDrift(undefined, utcNowMs, kyivWinterOffsetMinutes)), '')
     })
+})
+
+describe('describeCounterReset', () => {
+    const now = Date.parse('2026-12-09T15:00:00')
+
+    for (const { case: name, at, text: expected } of [
+        { case: 'this year', at: Date.parse('2026-12-01T08:00:00'), text: 'since 1 Dec' },
+        { case: 'an earlier year', at: Date.parse('2025-06-15T08:00:00'), text: 'since 15 Jun 2025' },
+        { case: 'an unknown day', at: null, text: '' },
+    ]) {
+        it(`dates a reset from ${name}`, () => {
+            assert.equal(describeCounterReset(at, now), expected)
+        })
+    }
 })
 
 describe('formatDuration', () => {

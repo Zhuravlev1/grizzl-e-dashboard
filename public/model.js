@@ -79,6 +79,7 @@ const adaptiveVoltageMargin = 10
 const adaptivePowerCapW = 200
 const numberFormats = new Map()
 const dateFormats = new Map()
+const resetDateFormats = new Map()
 
 function isNumber(value) {
     return typeof value === 'number' && Number.isFinite(value)
@@ -453,6 +454,16 @@ function formatDay(month, day) {
         dateFormats.set(key, format)
     }
     return format.format(new Date(2000, month - 1, day))
+}
+
+export function describeCounterReset(at, now = Date.now()) {
+    if (!isNumber(at)) return ''
+    const withYear = new Date(at).getFullYear() !== new Date(now).getFullYear()
+    const key = `${dateLocale()}:${withYear}`
+    if (!resetDateFormats.has(key)) {
+        resetDateFormats.set(key, new Intl.DateTimeFormat(dateLocale(), { day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric' } : {}) }))
+    }
+    return t('since {date}', { date: resetDateFormats.get(key).format(at) })
 }
 
 function circularDistance(first, second) {

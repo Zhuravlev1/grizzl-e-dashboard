@@ -154,6 +154,7 @@ export const uk = Object.freeze({
     'Resettable counters': 'Лічильники, що скидаються',
     'Counter A': 'Лічильник A',
     'Counter B': 'Лічильник B',
+    'since {date}': 'з {date}',
     Reset: 'Скинути',
 
     'Schedules, rates & limits': 'Розклади, тарифи й ліміти',

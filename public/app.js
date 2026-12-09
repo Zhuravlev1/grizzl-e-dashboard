@@ -5,6 +5,7 @@ import {
     clockDrift,
     currency,
     describeClockDrift,
+    describeCounterReset,
     formatClock,
     formatNumber,
     liveSessionStart,
@@ -142,6 +143,7 @@ const dom = {
     chargeChartCursor: byId('charge-chart-cursor'),
     chargeChartMarks: byId('charge-chart-marks'),
     chargeChartTip: byId('charge-chart-tip'),
+    counterSince: { a: byId('counter-a-since'), b: byId('counter-b-since') },
     chargeChartHigh: byId('charge-chart-high'),
     chargeChartLow: byId('charge-chart-low'),
     chargeChartX: byId('charge-chart-x'),
@@ -213,6 +215,7 @@ const live = {
     openCharge: null,
     chargeSeries: 'current',
     chargeInspectedAt: undefined,
+    counterResets: {},
 }
 
 function niceStep(atLeast) {
@@ -293,6 +296,15 @@ function fillCurrentSelect(select, view) {
             return option
         }),
     )
+}
+
+function renderCounterResets() {
+    for (const [counter, node] of Object.entries(dom.counterSince)) {
+        const at = live.counterResets[counter]
+        node.textContent = describeCounterReset(at)
+        node.title = Number.isFinite(at) ? new Date(at).toLocaleString(dateLocale(), { dateStyle: 'long', timeStyle: 'short' }) : ''
+        node.hidden = !node.textContent
+    }
 }
 
 function paintRanges() {
@@ -1044,6 +1056,7 @@ function switchLocale(next) {
     renderHistory()
     renderCharges()
     renderChargeDetail()
+    renderCounterResets()
     if (!editor.networkBusy()) renderNetworkSettings()
     editor.refreshTexts()
 }
@@ -1093,7 +1106,9 @@ async function poll() {
     if (live.polling) return
     live.polling = true
     try {
-        const { fetchedAt, data, charger } = await getJson('/api/status')
+        const { fetchedAt, data, charger, counterResets } = await getJson('/api/status')
+        live.counterResets = counterResets ?? {}
+        renderCounterResets()
         live.raw = data
         followChargerLanguage(data)
         if (charger && charger !== live.chargerOrigin) {

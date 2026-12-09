@@ -150,9 +150,9 @@
 
                     <div class="control">
                         <div class="control-label">Charging</div>
-                        <div class="segmented">
-                            <label><input type="radio" name="charging" value="allowed" data-control="charging"><span>On</span></label>
-                            <label><input type="radio" name="charging" value="paused" data-control="charging"><span>Off</span></label>
+                        <div class="segmented segmented-icons">
+                            <label><input type="radio" name="charging" value="allowed" data-control="charging"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z"/></svg>On</span></label>
+                            <label><input type="radio" name="charging" value="paused" data-control="charging"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z"/><path d="M4 4l16 16"/></svg>Off</span></label>
                         </div>
                     </div>
 
@@ -234,14 +234,14 @@
                     <legend class="visually-hidden">Resettable counters</legend>
                     <div class="meter">
                         <div>
-                            <div class="control-label">Counter A</div>
+                            <div class="control-label">Counter A <small class="meter-since" id="counter-a-since" hidden></small></div>
                             <div class="meter-values"><span class="keep"><span data-text="counterAEnergy">—</span> <small>kWh</small></span> · <span class="keep"><span data-text="counterACost">—</span> <small>₴</small></span></div>
                         </div>
                         <button type="button" class="ghost-button" data-action="resetCounterA">Reset</button>
                     </div>
                     <div class="meter">
                         <div>
-                            <div class="control-label">Counter B</div>
+                            <div class="control-label">Counter B <small class="meter-since" id="counter-b-since" hidden></small></div>
                             <div class="meter-values"><span class="keep"><span data-text="counterBEnergy">—</span> <small>kWh</small></span> · <span class="keep"><span data-text="counterBCost">—</span> <small>₴</small></span></div>
                         </div>
                         <button type="button" class="ghost-button" data-action="resetCounterB">Reset</button>

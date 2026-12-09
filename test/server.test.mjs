@@ -322,6 +322,13 @@ describe('actions', () => {
         assert.equal(fake.state.main.IEM1, 0)
     })
 
+    it('remembers when the dashboard reset a counter', async () => {
+        const before = Date.now()
+        await call('/api/actions', { method: 'POST', body: { name: 'resetCounterB' } })
+        const { counterResets } = await (await call('/api/status')).json()
+        assert.ok(counterResets.b >= before && counterResets.b <= Date.now())
+    })
+
     it('sets the time zone before the clock', async () => {
         await call('/api/actions', { method: 'POST', body: { name: 'syncClock', value: { time: 1_800_000_000, zone: 2 } } })
         assert.deepEqual(

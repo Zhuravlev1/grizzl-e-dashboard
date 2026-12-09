@@ -10,8 +10,6 @@ const chartPoints = 400
 const sampleColumns = Object.freeze(['t', 'v', 'a', 'kw', 'kwh', 'cost', 'relay', 'plug', 'rate', 'price'])
 
 const schema = `
-    pragma journal_mode = wal;
-    pragma synchronous = normal;
     create table if not exists charges (
         id text primary key,
         started_at integer not null,
@@ -153,9 +151,15 @@ export function summarizeCharge(charge, samples, { intervalMs = 10_000 } = {}) {
     }
 }
 
-export function createChargeStore(file, { intervalMs = 10_000 } = {}) {
+export function openDatabase(file) {
     mkdirSync(dirname(file), { recursive: true })
     const db = new DatabaseSync(file)
+    db.exec('pragma journal_mode = wal; pragma synchronous = normal;')
+    return db
+}
+
+export function createChargeStore(file, { intervalMs = 10_000 } = {}) {
+    const db = openDatabase(file)
     db.exec(schema)
 
     const statements = {

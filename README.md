@@ -158,6 +158,16 @@ on the same charge; if the charge ended while it was down, it closes it at its l
 `.gitignore`. `node:sqlite` is still marked experimental, so the npm scripts start Node with
 `--disable-warning=ExperimentalWarning` to keep its notice out of the log.
 
+### Counter reset dates
+
+The charger does not say when counter A or B was last reset, so `counters.mjs` keeps it in a
+`counter_resets` table of the same database. A reset from the dashboard is dated at once. One made
+from the app or the charger's own page is dated when the 10-second reading sees it: a counter grows
+only with the lifetime total, so `totalEnergy` minus the counter stays the same until a reset raises
+it. That difference is stored with the date, and a page shows the date only while the two still
+agree within 0.5 kWh. A reset made while the dashboard was not running therefore hides the date
+rather than leaving a wrong one.
+
 ### Event log limits
 
 The log has limits worth knowing. Session energy is the last meter reading logged, one about every

@@ -658,6 +658,8 @@ body[data-tone='charging'] .status-dot { animation: breathe 2.4s ease-in-out inf
 .segmented label:hover input:not(:checked, :disabled) + span { background: color-mix(in oklab, var(--surface-3) 55%, transparent); color: var(--ink-2); }
 .segmented input[value='allowed']:checked + span { color: var(--volt-ink); }
 .segmented input[value='paused']:checked + span { color: var(--amber); }
+.segmented-icons span { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.segmented-icons svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 input[type='range'] {
     --fill: 0%;
@@ -1276,6 +1278,7 @@ input::placeholder { color: var(--muted); opacity: 1; -webkit-text-fill-color: v
 
 .meter-values { margin-top: 4px; font-size: 15px; }
 .meter-values small { margin-left: 0; }
+.meter-since { margin-left: 6px; color: var(--muted); font-size: 11px; }
 
 .ghost-button {
     padding: 8px 12px;
