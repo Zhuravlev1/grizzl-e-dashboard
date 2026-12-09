@@ -3,14 +3,19 @@ import { readFile } from 'node:fs/promises'
 import { describe, it } from 'node:test'
 
 import {
+    adaptiveVoltageFloor,
     clockDrift,
     describeClockDrift,
+    deviceClock,
     formatDuration,
     liveSessionStart,
+    nearestSample,
     signalStrength,
     splitWindow,
     summarizeSessions,
+    toSample,
     toSessions,
+    toSettingWrite,
     toView,
 } from '../public/model.js'
 
@@ -90,6 +95,75 @@ describe('toView', () => {
     for (const { case: name, patch, read, expected } of variations) {
         it(`reads the snapshot when ${name}`, () => {
             assert.equal(read(toView({ ...snapshot, ...patch })), expected)
+        })
+    }
+})
+
+describe('limits the charger reports as unset', () => {
+    for (const { case: name, raw, shown, hours, minutes, money } of [
+        { case: 'a time limit of 500000 s or more', raw: { timeLimit: 500_000 }, shown: { timeLimit: 'Not set' }, hours: '', minutes: '' },
+        { case: 'a set time limit', raw: { timeLimit: 5400 }, shown: { timeLimit: '1 h 30 min' }, hours: 1, minutes: 30 },
+        { case: 'a cost limit above 20000', raw: { moneyLimit: 65_535 }, shown: { moneyLimit: 'Not set' }, money: '' },
+        { case: 'a set cost limit', raw: { moneyLimit: 150 }, shown: { moneyLimit: '150.00 ₴' }, money: 150 },
+    ]) {
+        it(`reads ${name}`, () => {
+            const view = toView({ ...snapshot, ...raw })
+            const [field, text] = Object.entries(shown)[0]
+            assert.equal(view.text[field], text)
+            if (hours !== undefined) assert.deepEqual([view.controls.timeLimitHours, view.controls.timeLimitMinutes], [hours, minutes])
+            if (money !== undefined) assert.equal(view.controls.moneyLimit, money)
+        })
+    }
+})
+
+describe('device and cloud details', () => {
+    for (const { case: name, raw, field, expected } of [
+        { case: 'a verified firmware', raw: { verFWStatus: 1 }, field: 'firmwareCheck', expected: 'Verified' },
+        { case: 'an unverified firmware', raw: { verFWStatus: 0 }, field: 'firmwareCheck', expected: 'Not verified' },
+        { case: 'no registration attempt', raw: { SNflag: 0 }, field: 'registration', expected: 'Not attempted' },
+        { case: 'a serial already used', raw: { SNflag: 6 }, field: 'registration', expected: 'Failed: serial already registered' },
+        { case: 'a registration code it does not know', raw: { SNflag: 42 }, field: 'registration', expected: 'Code 42' },
+        { case: 'a start voltage not measured yet', raw: { aiVoltageStart: 0 }, field: 'adaptiveVoltageStart', expected: '—' },
+        { case: 'a measured start voltage', raw: { aiVoltageStart: 226 }, field: 'adaptiveVoltageStart', expected: '226 V' },
+    ]) {
+        it(`shows ${name}`, () => {
+            assert.equal(toView({ ...snapshot, ...raw }).text[field], expected)
+        })
+    }
+
+    for (const { case: name, raw, expected } of [
+        { case: 'the cloud setting the current', raw: { state: 2, subState: 9 }, expected: true },
+        { case: 'a limit set here', raw: { state: 2, subState: 1 }, expected: false },
+        { case: 'error 9, a diode fault', raw: { state: 7, subState: 9 }, expected: false },
+    ]) {
+        it(`${expected ? 'flags' : 'does not flag'} ${name} as an external limit`, () => {
+            assert.equal(toView({ ...snapshot, ...raw }).externalLimit, expected)
+        })
+    }
+
+    it('warns only about an unverified firmware', () => {
+        assert.equal(toView({ ...snapshot, verFWStatus: 0 }).firmwareUnverified, true)
+        assert.equal(toView({ ...snapshot, verFWStatus: 1 }).firmwareUnverified, false)
+    })
+
+    for (const { aiStatus, mode } of [
+        { aiStatus: 0, mode: 'off' },
+        { aiStatus: 1, mode: 'voltage' },
+        { aiStatus: 2, mode: 'auto' },
+        { aiStatus: 3, mode: 'power' },
+    ]) {
+        it(`shows the ${mode} adaptive details for mode ${aiStatus}`, () => {
+            assert.equal(toView({ ...snapshot, aiStatus }).adaptiveMode, mode)
+        })
+    }
+
+    for (const { minVoltage, floor } of [
+        { minVoltage: 180, floor: 190 },
+        { minVoltage: 150, floor: 160 },
+        { minVoltage: undefined, floor: 160 },
+    ]) {
+        it(`lets the undervoltage threshold go down to ${floor} V when the minimum voltage is ${minVoltage ?? 'unknown'}`, () => {
+            assert.equal(adaptiveVoltageFloor(minVoltage), floor)
         })
     }
 })
@@ -179,5 +253,107 @@ describe('formatDuration', () => {
     it('writes hours without padding and minutes and seconds with it', () => {
         assert.equal(formatDuration(4788), '1:19:48')
         assert.equal(formatDuration(30_227), '8:23:47')
+    })
+})
+
+describe('editable values', () => {
+    it('reads each setting in the units its input edits', () => {
+        const controls = toView({ ...snapshot, timeLimit: 9000, energyLimit: 12.5, sh1EnergyValue: 7.25 }).controls
+
+        assert.deepEqual(
+            {
+                timeLimitHours: controls.timeLimitHours,
+                timeLimitMinutes: controls.timeLimitMinutes,
+                energyLimit: controls.energyLimit,
+                sh1Energy: controls.sh1Energy,
+                rate1: controls.rate1,
+                rate2: controls.rate2,
+                rate2Start: controls.rate2Start,
+                rate2Stop: controls.rate2Stop,
+                adaptiveVoltage: controls.adaptiveVoltage,
+                minVoltage: controls.minVoltage,
+                timeZone: controls.timeZone,
+            },
+            {
+                timeLimitHours: 2,
+                timeLimitMinutes: 30,
+                energyLimit: 12.5,
+                sh1Energy: 7.3,
+                rate1: 4.32,
+                rate2: 2.16,
+                rate2Start: '23:00',
+                rate2Stop: '07:00',
+                adaptiveVoltage: 197,
+                minVoltage: '180',
+                timeZone: '3',
+            },
+        )
+    })
+})
+
+describe('toSettingWrite', () => {
+    for (const { case: name, control, value, siblings, expected } of [
+        { case: 'a plain switch', control: 'oneCharge', value: true, siblings: {}, expected: { name: 'oneCharge', value: true } },
+        { case: 'the hours of the time limit', control: 'timeLimitHours', value: 2, siblings: { timeLimitMinutes: '30' }, expected: { name: 'timeLimit', value: 9000 } },
+        { case: 'the minutes of the time limit', control: 'timeLimitMinutes', value: 45, siblings: { timeLimitHours: '' }, expected: { name: 'timeLimit', value: 2700 } },
+        { case: 'adaptive mode turned on with no mode picked', control: 'adaptiveEnabled', value: true, siblings: { adaptiveMode: '' }, expected: { name: 'adaptiveMode', value: 'voltage' } },
+        { case: 'adaptive mode turned on with a mode picked', control: 'adaptiveEnabled', value: true, siblings: { adaptiveMode: 'power' }, expected: { name: 'adaptiveMode', value: 'power' } },
+        { case: 'adaptive mode turned off', control: 'adaptiveEnabled', value: false, siblings: { adaptiveMode: 'power' }, expected: { name: 'adaptiveMode', value: 'off' } },
+        { case: 'picking an adaptive mode', control: 'adaptiveMode', value: 'auto', siblings: {}, expected: { name: 'adaptiveMode', value: 'auto' } },
+    ]) {
+        it(`writes ${name}`, () => {
+            const { name: setting, value: sent } = toSettingWrite(control, value, siblings)
+            assert.deepEqual({ name: setting, value: sent }, expected)
+        })
+    }
+
+    it('keeps showing both halves of the time limit while the charger catches up', () => {
+        assert.deepEqual(toSettingWrite('timeLimitHours', 2, { timeLimitMinutes: '30' }).shown, { timeLimitHours: 2, timeLimitMinutes: 30 })
+    })
+})
+
+describe('deviceClock', () => {
+    for (const { case: name, offsetMinutes, expected } of [
+        { case: 'Kyiv in winter', offsetMinutes: -120, expected: { time: 1_800_000_000, zone: 2 } },
+        { case: 'New York', offsetMinutes: 300, expected: { time: 1_800_000_000, zone: -5 } },
+        { case: 'India, whose half-hour offset the charger cannot hold', offsetMinutes: -330, expected: { time: 1_800_000_000 } },
+    ]) {
+        it(`sends the time and, where it fits, the zone for ${name}`, () => {
+            assert.deepEqual(deviceClock(1_800_000_000_400, offsetMinutes), expected)
+        })
+    }
+})
+
+describe('toSample', () => {
+    it('keeps the readings the chart draws, temperatures included', () => {
+        assert.deepEqual(toSample(snapshot, 1_000), { t: 1_000, power: 2.134, current: snapshot.curMeas1, voltage: snapshot.voltMeas1, relayTemp: 18, plugTemp: 7 })
+    })
+
+    for (const { case: name, temperature2 } of [
+        { case: 'reports a missing sensor', temperature2: -127 },
+        { case: 'sends no value', temperature2: undefined },
+    ]) {
+        it(`leaves a temperature out when the charger ${name}`, () => {
+            assert.equal(toSample({ ...snapshot, temperature2 }, 1_000).plugTemp, null)
+        })
+    }
+})
+
+describe('nearestSample', () => {
+    const samples = [{ t: 1_000 }, { t: 3_000 }, { t: 9_000 }]
+
+    for (const { case: name, time, expected } of [
+        { case: 'before the first', time: 0, expected: 1_000 },
+        { case: 'closer to the earlier of two', time: 1_900, expected: 1_000 },
+        { case: 'closer to the later of two', time: 6_500, expected: 9_000 },
+        { case: 'after the last', time: 20_000, expected: 9_000 },
+    ]) {
+        it(`picks the reading nearest a moment ${name}`, () => {
+            assert.equal(nearestSample(samples, time).t, expected)
+        })
+    }
+
+    it('finds nothing when there are no readings', () => {
+        assert.equal(nearestSample([], 1_000), undefined)
     })
 })

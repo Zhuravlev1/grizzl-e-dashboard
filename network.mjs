@@ -9,9 +9,9 @@ export const WifiModes = Object.freeze({
     HotspotAndStation: 3,
 })
 
-const stationSlots = Object.freeze(['', '2', '3'])
+export const stationSlots = Object.freeze(['', '2', '3'])
 
-function text(value) {
+export function text(value) {
     if (typeof value !== 'string') return ''
     try {
         return decodeURIComponent(value)
@@ -58,4 +58,17 @@ export function toNetworkSettings(init) {
             passwordSet: isSet(init.httpPassword),
         },
     }
+}
+
+export function toScanResults(results) {
+    if (!Array.isArray(results)) return []
+    const strongest = new Map()
+    for (const result of results) {
+        const name = text(result?.name)
+        const rssi = Number(result?.rssi)
+        if (!name || !Number.isFinite(rssi)) continue
+        const known = strongest.get(name)
+        if (!known || rssi > known.rssi) strongest.set(name, { name, rssi, mac: text(result.mac) })
+    }
+    return [...strongest.values()].sort((first, second) => second.rssi - first.rssi)
 }

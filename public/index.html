@@ -39,6 +39,10 @@
                 <span class="nav-label">Schedule</span>
                 <i class="nav-dot nav-dot-warn" id="nav-schedule-dot" title="The charger's clock is off" hidden></i>
             </a>
+            <a href="#history" data-tab="history" aria-controls="panel-history">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4.5l3 2"/></svg>
+                <span class="nav-label">History</span>
+            </a>
             <a href="#network" data-tab="network" aria-controls="panel-network">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><path class="nav-fill" d="M12 18.5a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4Z"/></svg>
                 <span class="nav-label">Network</span>
@@ -48,7 +52,7 @@
                 <span class="nav-label">Advanced</span>
             </a>
         </nav>
-        <p class="sidebar-foot">Read-only preview. Nothing here can change the charger.</p>
+        <p class="sidebar-foot" id="mode-note"></p>
     </aside>
 
     <div class="content">
@@ -72,6 +76,11 @@
                     <span class="dot" aria-hidden="true"></span>
                     <span class="pill-label" id="connection-label">Connecting</span>
                 </span>
+                <button type="button" class="pill pill-button pill-edit" id="edit-toggle" aria-pressed="false">
+                    <svg class="edit-icon" data-icon="pencil" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5h4l10-10-4-4-10 10v4ZM13 7l4 4"/></svg>
+                    <svg class="edit-icon" data-icon="check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+                    <span class="pill-label" id="edit-label">Edit</span>
+                </button>
                 <button type="button" class="pill pill-button" id="language-toggle">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5M12 3.5C9.6 5.8 8.4 8.6 8.4 12s1.2 6.2 3.6 8.5"/></svg>
                     <span id="language-code">EN</span>
@@ -145,14 +154,10 @@
             <section style="--i: 2" class="card controls span-5" aria-labelledby="controls-heading">
                 <header class="card-head">
                     <h2 class="eyebrow" id="controls-heading">Controls</h2>
-                    <span class="lock-chip">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v10h-13z"/></svg>
-                        Read-only
-                    </span>
                 </header>
 
-                <fieldset class="control-set" disabled>
-                    <legend class="visually-hidden">Charging controls, shown but not editable yet</legend>
+                <fieldset class="control-set" data-edit disabled>
+                    <legend class="visually-hidden">Charging controls</legend>
 
                     <div class="control">
                         <div class="control-label">Charging</div>
@@ -165,10 +170,11 @@
                     <div class="control">
                         <div class="control-row">
                             <label class="control-label" for="current-limit">Current limit</label>
-                            <output class="control-value" for="current-limit"><span data-text="limit">—</span><small>A</small></output>
+                            <output class="control-value" for="current-limit"><span data-text="limit" id="current-limit-value">—</span><small>A</small></output>
                         </div>
                         <input type="range" id="current-limit" min="7" max="32" step="1" value="7" data-control="currentSet">
                         <div class="range-scale"><span><span data-text="minCurrent">7</span> A</span><span><span data-text="maxCurrent">32</span> A</span></div>
+                        <p class="external-limit" id="external-limit-note" hidden></p>
                     </div>
 
                     <label class="toggle-row">
@@ -181,7 +187,6 @@
                     </label>
                 </fieldset>
 
-                <p class="readonly-note">These show what the charger is set to right now. Changing them comes in the next version.</p>
             </section>
             <section style="--i: 3" class="card chart span-7" aria-labelledby="chart-heading">
                 <header class="card-head">
@@ -190,12 +195,13 @@
                         <button type="button" role="tab" aria-selected="true" data-series="power">Power</button>
                         <button type="button" role="tab" aria-selected="false" data-series="current">Current</button>
                         <button type="button" role="tab" aria-selected="false" data-series="voltage">Voltage</button>
+                        <button type="button" role="tab" aria-selected="false" data-series="temperature">Temperature</button>
                     </div>
                 </header>
-                <div class="chart-readout">
-                    <span id="chart-now">—</span><small id="chart-unit">kW</small>
+                <div class="chart-readout" id="chart-readout">
+                    <span class="chart-reading"><span class="chart-value">—</span><small>kW</small></span>
                 </div>
-                <div class="chart-frame">
+                <div class="chart-frame" id="chart-frame" tabindex="0" aria-label="Readings over time. Hover, tap or use the arrow keys to read one.">
                     <div class="chart-axis" id="chart-axis" aria-hidden="true"></div>
                     <svg viewBox="0 0 600 200" preserveAspectRatio="none" role="img" aria-labelledby="chart-heading">
                         <defs>
@@ -210,9 +216,11 @@
                         <line class="grid-line" x1="0" x2="600" y1="150" y2="150"/>
                         <line class="grid-line grid-base" x1="0" x2="600" y1="200" y2="200"/>
                         <path id="chart-area" class="chart-area"/>
-                        <path id="chart-line" class="chart-line"/>
+                        <g id="chart-lines"></g>
                     </svg>
-                    <span class="chart-dot" id="chart-dot" hidden></span>
+                    <span class="chart-cursor" id="chart-cursor" hidden></span>
+                    <div class="chart-marks" id="chart-marks" aria-hidden="true"></div>
+                    <div class="chart-tip" id="chart-tip" aria-live="polite" hidden></div>
                     <p class="chart-empty" id="chart-empty">Collecting readings…</p>
                 </div>
                 <div class="chart-x" aria-hidden="true"><span>−15 min</span><span>−10</span><span>−5</span><span>now</span></div>
@@ -231,27 +239,23 @@
             <section style="--i: 5" class="card meters span-5" aria-labelledby="meters-heading">
                 <header class="card-head">
                     <h2 class="eyebrow" id="meters-heading">Energy meters</h2>
-                    <span class="lock-chip">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v10h-13z"/></svg>
-                        Read-only
-                    </span>
                 </header>
                 <div class="big-number medium"><span data-text="totalEnergy">—</span><small>kWh in total</small></div>
-                <fieldset class="meter-list" disabled>
+                <fieldset class="meter-list" data-edit disabled>
                     <legend class="visually-hidden">Resettable counters</legend>
                     <div class="meter">
                         <div>
                             <div class="control-label">Counter A</div>
                             <div class="meter-values"><span class="keep"><span data-text="counterAEnergy">—</span> <small>kWh</small></span> · <span class="keep"><span data-text="counterACost">—</span> <small>₴</small></span></div>
                         </div>
-                        <button type="button" class="ghost-button">Reset</button>
+                        <button type="button" class="ghost-button" data-action="resetCounterA">Reset</button>
                     </div>
                     <div class="meter">
                         <div>
                             <div class="control-label">Counter B</div>
                             <div class="meter-values"><span class="keep"><span data-text="counterBEnergy">—</span> <small>kWh</small></span> · <span class="keep"><span data-text="counterBCost">—</span> <small>₴</small></span></div>
                         </div>
-                        <button type="button" class="ghost-button">Reset</button>
+                        <button type="button" class="ghost-button" data-action="resetCounterB">Reset</button>
                     </div>
                 </fieldset>
             </section>
@@ -261,10 +265,6 @@
             <section style="--i: 0" class="card rules span-12" aria-labelledby="rules-heading">
                 <header class="card-head">
                     <h2 class="eyebrow" id="rules-heading">Schedules, rates &amp; limits</h2>
-                    <span class="lock-chip">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v10h-13z"/></svg>
-                        Read-only
-                    </span>
                 </header>
 
                 <p class="warning" id="clock-drift" role="note" hidden></p>
@@ -288,8 +288,8 @@
                     <span><i class="swatch swatch-now"></i>Charger clock</span>
                 </div>
 
-                <fieldset class="rules-grid" disabled>
-                    <legend class="visually-hidden">Schedules, rates and limits, shown but not editable yet</legend>
+                <fieldset class="rules-grid" data-edit disabled>
+                    <legend class="visually-hidden">Schedules, rates and limits</legend>
 
                     <article class="rule">
                         <header class="rule-head">
@@ -297,18 +297,26 @@
                             <input type="checkbox" role="switch" aria-label="Schedule 1 on" data-control="sh1Enabled">
                         </header>
                         <div class="window">
-                            <input type="time" aria-label="Schedule 1 start" data-control="sh1Start">
+                            <input type="time" aria-label="Schedule 1 start" required data-control="sh1Start">
                             <span class="window-arrow" aria-hidden="true">→</span>
-                            <input type="time" aria-label="Schedule 1 end" data-control="sh1Stop">
+                            <input type="time" aria-label="Schedule 1 end" required data-control="sh1Stop">
                         </div>
-                        <label class="toggle-row compact">
+                        <div class="toggle-row compact">
                             <span class="control-label">Current cap</span>
-                            <span class="toggle-value"><span data-text="sh1Current">—</span><input type="checkbox" role="switch" data-control="sh1CurrentEnabled"></span>
-                        </label>
-                        <label class="toggle-row compact">
+                            <span class="toggle-value">
+                                <span class="view-only" data-text="sh1Current">—</span>
+                                <span class="unit-field edit-only"><input type="number" class="current-input" min="7" max="32" step="1" inputmode="numeric" required aria-label="Schedule 1 current cap, A" data-control="sh1Current"><small>A</small></span>
+                                <input type="checkbox" role="switch" aria-label="Schedule 1 current cap on" data-control="sh1CurrentEnabled">
+                            </span>
+                        </div>
+                        <div class="toggle-row compact">
                             <span class="control-label">Energy cap</span>
-                            <span class="toggle-value"><span data-text="sh1Energy">—</span><input type="checkbox" role="switch" data-control="sh1EnergyEnabled"></span>
-                        </label>
+                            <span class="toggle-value">
+                                <span class="view-only" data-text="sh1Energy">—</span>
+                                <span class="unit-field edit-only"><input type="number" min="0" max="200" step="0.1" inputmode="decimal" required aria-label="Schedule 1 energy cap, kWh" data-control="sh1Energy"><small>kWh</small></span>
+                                <input type="checkbox" role="switch" aria-label="Schedule 1 energy cap on" data-control="sh1EnergyEnabled">
+                            </span>
+                        </div>
                     </article>
 
                     <article class="rule">
@@ -317,18 +325,26 @@
                             <input type="checkbox" role="switch" aria-label="Schedule 2 on" data-control="sh2Enabled">
                         </header>
                         <div class="window">
-                            <input type="time" aria-label="Schedule 2 start" data-control="sh2Start">
+                            <input type="time" aria-label="Schedule 2 start" required data-control="sh2Start">
                             <span class="window-arrow" aria-hidden="true">→</span>
-                            <input type="time" aria-label="Schedule 2 end" data-control="sh2Stop">
+                            <input type="time" aria-label="Schedule 2 end" required data-control="sh2Stop">
                         </div>
-                        <label class="toggle-row compact">
+                        <div class="toggle-row compact">
                             <span class="control-label">Current cap</span>
-                            <span class="toggle-value"><span data-text="sh2Current">—</span><input type="checkbox" role="switch" data-control="sh2CurrentEnabled"></span>
-                        </label>
-                        <label class="toggle-row compact">
+                            <span class="toggle-value">
+                                <span class="view-only" data-text="sh2Current">—</span>
+                                <span class="unit-field edit-only"><input type="number" class="current-input" min="7" max="32" step="1" inputmode="numeric" required aria-label="Schedule 2 current cap, A" data-control="sh2Current"><small>A</small></span>
+                                <input type="checkbox" role="switch" aria-label="Schedule 2 current cap on" data-control="sh2CurrentEnabled">
+                            </span>
+                        </div>
+                        <div class="toggle-row compact">
                             <span class="control-label">Energy cap</span>
-                            <span class="toggle-value"><span data-text="sh2Energy">—</span><input type="checkbox" role="switch" data-control="sh2EnergyEnabled"></span>
-                        </label>
+                            <span class="toggle-value">
+                                <span class="view-only" data-text="sh2Energy">—</span>
+                                <span class="unit-field edit-only"><input type="number" min="0" max="200" step="0.1" inputmode="decimal" required aria-label="Schedule 2 energy cap, kWh" data-control="sh2Energy"><small>kWh</small></span>
+                                <input type="checkbox" role="switch" aria-label="Schedule 2 energy cap on" data-control="sh2EnergyEnabled">
+                            </span>
+                        </div>
                     </article>
 
                     <article class="rule">
@@ -339,17 +355,30 @@
                         <div class="rate" data-rate="0">
                             <span class="rate-marker" aria-hidden="true"></span>
                             <span class="rate-name">Primary <span class="rate-badge">Now</span><span class="rate-window">All other hours</span></span>
-                            <span class="rate-value" data-text="rate1">—</span>
+                            <span class="rate-value view-only" data-text="rate1">—</span>
+                            <input class="rate-input edit-only" type="number" min="0" max="9999.99" step="0.01" inputmode="decimal" required aria-label="Primary rate, ₴ per kWh" data-control="rate1">
                         </div>
                         <div class="rate" data-rate="1">
                             <input type="checkbox" role="switch" aria-label="Rate 2 on" data-control="rate2Enabled">
-                            <span class="rate-name">Rate 2 <span class="rate-badge">Now</span><span class="rate-window" data-text="rate2Window">—</span></span>
-                            <span class="rate-value" data-text="rate2">—</span>
+                            <span class="rate-name">Rate 2 <span class="rate-badge">Now</span><span class="rate-window view-only" data-text="rate2Window">—</span></span>
+                            <span class="rate-value view-only" data-text="rate2">—</span>
+                            <input class="rate-input edit-only" type="number" min="0" max="9999.99" step="0.01" inputmode="decimal" required aria-label="Rate 2, ₴ per kWh" data-control="rate2">
+                            <div class="window rate-times edit-only">
+                                <input type="time" aria-label="Rate 2 start" required data-control="rate2Start">
+                                <span class="window-arrow" aria-hidden="true">→</span>
+                                <input type="time" aria-label="Rate 2 end" required data-control="rate2Stop">
+                            </div>
                         </div>
                         <div class="rate" data-rate="2">
                             <input type="checkbox" role="switch" aria-label="Rate 3 on" data-control="rate3Enabled">
-                            <span class="rate-name">Rate 3 <span class="rate-badge">Now</span><span class="rate-window" data-text="rate3Window">—</span></span>
-                            <span class="rate-value" data-text="rate3">—</span>
+                            <span class="rate-name">Rate 3 <span class="rate-badge">Now</span><span class="rate-window view-only" data-text="rate3Window">—</span></span>
+                            <span class="rate-value view-only" data-text="rate3">—</span>
+                            <input class="rate-input edit-only" type="number" min="0" max="9999.99" step="0.01" inputmode="decimal" required aria-label="Rate 3, ₴ per kWh" data-control="rate3">
+                            <div class="window rate-times edit-only">
+                                <input type="time" aria-label="Rate 3 start" required data-control="rate3Start">
+                                <span class="window-arrow" aria-hidden="true">→</span>
+                                <input type="time" aria-label="Rate 3 end" required data-control="rate3Stop">
+                            </div>
                         </div>
                     </article>
 
@@ -357,18 +386,30 @@
                         <header class="rule-head">
                             <h3>Session limits</h3>
                         </header>
-                        <label class="toggle-row compact first">
+                        <div class="toggle-row compact first">
                             <span class="control-label">Time</span>
-                            <span class="toggle-value"><span data-text="timeLimit">—</span><input type="checkbox" role="switch" data-control="timeLimitEnabled"></span>
-                        </label>
-                        <label class="toggle-row compact">
+                            <span class="toggle-value">
+                                <span class="view-only" data-text="timeLimit">—</span>
+                                <span class="unit-field edit-only"><input type="number" min="0" max="23" step="1" inputmode="numeric" required aria-label="Time limit, hours" data-control="timeLimitHours"><small>h</small><input type="number" min="0" max="59" step="1" inputmode="numeric" required aria-label="Time limit, minutes" data-control="timeLimitMinutes"><small>min</small></span>
+                                <input type="checkbox" role="switch" aria-label="Time limit on" data-control="timeLimitEnabled">
+                            </span>
+                        </div>
+                        <div class="toggle-row compact">
                             <span class="control-label">Energy</span>
-                            <span class="toggle-value"><span data-text="energyLimit">—</span><input type="checkbox" role="switch" data-control="energyLimitEnabled"></span>
-                        </label>
-                        <label class="toggle-row compact">
+                            <span class="toggle-value">
+                                <span class="view-only" data-text="energyLimit">—</span>
+                                <span class="unit-field edit-only"><input type="number" min="0" max="200" step="0.1" inputmode="decimal" required aria-label="Energy limit, kWh" data-control="energyLimit"><small>kWh</small></span>
+                                <input type="checkbox" role="switch" aria-label="Energy limit on" data-control="energyLimitEnabled">
+                            </span>
+                        </div>
+                        <div class="toggle-row compact">
                             <span class="control-label">Cost</span>
-                            <span class="toggle-value"><span data-text="moneyLimit">—</span><input type="checkbox" role="switch" data-control="moneyLimitEnabled"></span>
-                        </label>
+                            <span class="toggle-value">
+                                <span class="view-only" data-text="moneyLimit">—</span>
+                                <span class="unit-field edit-only"><input type="number" min="0" max="2000" step="1" inputmode="numeric" required aria-label="Cost limit, ₴" data-control="moneyLimit"><small>₴</small></span>
+                                <input type="checkbox" role="switch" aria-label="Cost limit on" data-control="moneyLimitEnabled">
+                            </span>
+                        </div>
                     </article>
 
                 </fieldset>
@@ -377,23 +418,76 @@
             <section style="--i: 1" class="card clock span-12" aria-labelledby="clock-heading">
                 <header class="card-head">
                     <h2 class="eyebrow" id="clock-heading">Charger clock</h2>
-                    <span class="lock-chip">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v10h-13z"/></svg>
-                        Read-only
-                    </span>
                 </header>
-                <fieldset class="clock-row" disabled>
-                    <legend class="visually-hidden">Charger clock, shown but not editable yet</legend>
+                <fieldset class="clock-row" data-edit disabled>
+                    <legend class="visually-hidden">Charger clock</legend>
                     <dl class="readout-row">
                         <div><dt>Time</dt><dd><span data-text="clock">—</span> <span class="drift" id="clock-drift-tab" hidden></span></dd></div>
-                        <div><dt>Time zone</dt><dd data-text="timeZone">—</dd></div>
+                        <div><dt>Time zone</dt><dd><span class="view-only" data-text="timeZone">—</span><select class="edit-only" id="time-zone-select" aria-label="Time zone" data-number data-control="timeZone"></select></dd></div>
                         <div><dt>Clock battery</dt><dd><span data-text="battery">—</span> V</dd></div>
                     </dl>
                     <div class="clock-actions">
-                        <button type="button" class="ghost-button">Set from this device</button>
-                        <button type="button" class="ghost-button">Reset limits and schedules</button>
+                        <button type="button" class="ghost-button" data-action="syncClock">Set from this device</button>
+                        <button type="button" class="ghost-button" data-action="chargeNow">Reset limits and schedules</button>
                     </div>
                 </fieldset>
+            </section>
+        </div>
+
+        <div class="panel layout" id="panel-history" data-panel="history" role="region" aria-labelledby="page-title" hidden>
+            <section style="--i: 0" class="card history-summary span-12" aria-labelledby="history-heading">
+                <header class="card-head">
+                    <h2 class="eyebrow" id="history-heading">Charger event log</h2>
+                    <span class="history-actions">
+                        <span class="card-meta" id="history-fetched"></span>
+                        <button type="button" class="ghost-button" id="history-refresh">Refresh</button>
+                        <a class="ghost-button" id="history-download" href="/api/events.csv" download>Download CSV</a>
+                    </span>
+                </header>
+                <p class="history-period" id="history-period">Reading the charger's event log…</p>
+                <dl class="history-stats">
+                    <div><dt>Sessions</dt><dd id="history-sessions">—</dd></div>
+                    <div><dt>Energy logged</dt><dd><span id="history-energy">—</span><small>kWh</small></dd></div>
+                    <div><dt>Wi-Fi outages</dt><dd id="history-wifi">—</dd></div>
+                    <div><dt>Cloud drop-outs</dt><dd id="history-cloud">—</dd></div>
+                    <div><dt>Power-ons</dt><dd id="history-power">—</dd></div>
+                </dl>
+            </section>
+            <section style="--i: 1" class="card charges span-12" aria-labelledby="charges-heading">
+                <header class="card-head">
+                    <h2 class="eyebrow" id="charges-heading">Recorded charges</h2>
+                    <span class="card-meta" id="charges-meta"></span>
+                </header>
+                <div class="charge-head" aria-hidden="true">
+                    <span>Started</span><span>Energy</span><span>Time</span><span>Cost</span><span></span>
+                </div>
+                <ol class="charge-list" id="charge-list"></ol>
+                <p class="empty" id="charges-empty" hidden>No charge recorded yet. The next one will be.</p>
+                <p class="hint history-note">The dashboard reads the charger every 10 seconds during a charge and keeps the readings on this computer, so it records only while it is running.</p>
+            </section>
+            <section style="--i: 2" class="card history-sessions span-5" aria-labelledby="history-sessions-heading">
+                <header class="card-head">
+                    <h2 class="eyebrow" id="history-sessions-heading">Charging sessions</h2>
+                </header>
+                <ol class="history-session-list" id="history-session-list"></ol>
+                <p class="empty" id="history-sessions-empty" hidden>No charging session in the log.</p>
+                <p class="hint history-note">Energy is the last meter reading the charger logged. It logs one about every 16 minutes, so a session can have used a little more.</p>
+            </section>
+            <section style="--i: 3" class="card history-events span-7" aria-labelledby="history-events-heading">
+                <header class="card-head">
+                    <h2 class="eyebrow" id="history-events-heading">Events</h2>
+                    <div class="segmented history-filter" role="radiogroup" aria-label="Which events">
+                        <label><input type="radio" name="history-filter" value="key" checked><span>Key events</span></label>
+                        <label><input type="radio" name="history-filter" value="all"><span>Everything</span></label>
+                    </div>
+                </header>
+                <div class="history-days" id="history-days"></div>
+                <p class="empty" id="history-events-empty" hidden>No events in the log.</p>
+                <nav class="history-pager" id="history-pager" aria-label="Event pages" hidden>
+                    <button type="button" class="ghost-button" id="history-newer">Newer</button>
+                    <span class="history-page" id="history-page" aria-live="polite"></span>
+                    <button type="button" class="ghost-button" id="history-older">Older</button>
+                </nav>
             </section>
         </div>
 
@@ -401,18 +495,14 @@
             <section style="--i: 0" class="card network span-12" aria-labelledby="network-heading">
                 <header class="card-head">
                     <h2 class="eyebrow" id="network-heading">Network</h2>
-                    <span class="lock-chip">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v10h-13z"/></svg>
-                        Read-only
-                    </span>
                 </header>
 
                 <p class="empty" id="network-status">Loading network settings…</p>
 
-                <fieldset class="network-grid" id="network-grid" disabled hidden>
-                    <legend class="visually-hidden">Network settings, shown but not editable yet</legend>
+                <fieldset class="network-grid" id="network-grid" data-edit disabled hidden>
+                    <legend class="visually-hidden">Network settings</legend>
 
-                    <div class="network-bar">
+                    <div class="network-bar" data-section="station">
                         <label class="toggle-row first">
                             <span>
                                 <span class="control-label">Connect to Wi-Fi</span>
@@ -420,12 +510,17 @@
                             </span>
                             <input type="checkbox" role="switch" data-net="stationEnabled">
                         </label>
-                        <button type="button" class="ghost-button">Scan for networks</button>
+                        <div class="network-actions">
+                            <button type="button" class="ghost-button" id="scan-button">Scan for networks</button>
+                            <button type="button" class="solid-button edit-only" data-save="station" disabled>Save Wi-Fi</button>
+                        </div>
                     </div>
 
-                    <div class="network-slots" id="network-slots"></div>
+                    <div class="scan-results" id="scan-results" hidden></div>
 
-                    <article class="rule">
+                    <div class="network-slots" id="network-slots" data-section="station"></div>
+
+                    <article class="rule" data-section="hotspot">
                         <header class="rule-head"><h3>Charger hotspot</h3></header>
                         <p class="rule-note">The charger's own Wi-Fi, the way back in if it loses your network.</p>
                         <div class="segmented triple">
@@ -433,57 +528,57 @@
                             <label><input type="radio" name="hotspot-broadcast" value="1" data-net="broadcast"><span>Until joined</span></label>
                             <label><input type="radio" name="hotspot-broadcast" value="2" data-net="broadcast"><span>Always off</span></label>
                         </div>
-                        <label class="field-row"><span class="control-label">Name</span><input type="text" data-net="hotspotName"></label>
-                        <label class="field-row"><span class="control-label">Password</span><input type="password" data-net="hotspotPassword"></label>
+                        <label class="field-row"><span class="control-label">Name</span><input type="text" maxlength="32" autocomplete="off" spellcheck="false" data-net="hotspotName"></label>
+                        <label class="field-row"><span class="control-label">Password</span><input type="password" minlength="8" maxlength="63" autocomplete="new-password" data-net="hotspotPassword"></label>
+                        <label class="field-row edit-only"><span class="control-label">Repeat password</span><input type="password" maxlength="63" autocomplete="new-password" data-net="hotspotPasswordRepeat"></label>
+                        <button type="button" class="solid-button edit-only" data-save="hotspot" disabled>Save hotspot</button>
                     </article>
 
-                    <article class="rule">
+                    <article class="rule" data-section="station">
                         <header class="rule-head"><h3>Static IP settings</h3></header>
                         <p class="rule-note">Shared by all three networks, used only where static IP is on.</p>
-                        <label class="field-row"><span class="control-label">Subnet mask</span><input type="text" data-net="netmask"></label>
-                        <label class="field-row"><span class="control-label">Main DNS</span><input type="text" data-net="dns1"></label>
-                        <label class="field-row"><span class="control-label">Backup DNS</span><input type="text" data-net="dns2"></label>
+                        <label class="field-row"><span class="control-label">Subnet mask</span><input type="text" inputmode="decimal" autocomplete="off" pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" data-net="netmask"></label>
+                        <label class="field-row"><span class="control-label">Main DNS</span><input type="text" inputmode="decimal" autocomplete="off" pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" data-net="dns1"></label>
+                        <label class="field-row"><span class="control-label">Backup DNS</span><input type="text" inputmode="decimal" autocomplete="off" pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" data-net="dns2"></label>
                     </article>
 
-                    <article class="rule">
+                    <article class="rule" data-section="pageAccess">
                         <header class="rule-head"><h3>Page access</h3></header>
                         <p class="rule-note">The login for the charger's own page, which this dashboard also uses.</p>
-                        <label class="field-row"><span class="control-label">Username</span><input type="text" data-net="username"></label>
-                        <label class="field-row"><span class="control-label">Password</span><input type="password" data-net="pagePassword"></label>
+                        <label class="field-row"><span class="control-label">Username</span><input type="text" maxlength="32" autocomplete="off" spellcheck="false" data-net="username"></label>
+                        <label class="field-row"><span class="control-label">Password</span><input type="password" maxlength="32" autocomplete="new-password" data-net="pagePassword"></label>
+                        <label class="field-row edit-only"><span class="control-label">Repeat password</span><input type="password" maxlength="32" autocomplete="new-password" data-net="pagePasswordRepeat"></label>
+                        <button type="button" class="solid-button edit-only" data-save="pageAccess" disabled>Save login</button>
                     </article>
                 </fieldset>
 
-                <p class="readonly-note">Passwords never leave the local server: this page only learns whether one is saved.</p>
+                <p class="readonly-note">Passwords never leave the local server: this page only learns whether one is saved.<span class="edit-only"> Leave a password empty to keep the saved one.</span></p>
 
                 <template id="network-slot-template">
                     <article class="rule network-slot">
                         <header class="rule-head"><h3 data-slot="title">Wi-Fi</h3><span class="slot-state" data-slot="state"></span></header>
-                        <label class="field-row"><span class="control-label">Name</span><input type="text" data-slot="name"></label>
-                        <label class="field-row"><span class="control-label">Password</span><input type="password" data-slot="password"></label>
+                        <label class="field-row"><span class="control-label">Name</span><input type="text" maxlength="32" autocomplete="off" spellcheck="false" data-slot="name"></label>
+                        <label class="field-row"><span class="control-label">Password</span><input type="password" minlength="8" maxlength="63" autocomplete="new-password" data-slot="password"></label>
                         <label class="toggle-row compact"><span class="control-label">Connect automatically</span><input type="checkbox" role="switch" data-slot="autoConnect"></label>
                         <label class="toggle-row compact"><span class="control-label">Static IP</span><input type="checkbox" role="switch" data-slot="staticIp"></label>
                         <div class="field-pair">
-                            <label><span class="control-label">Address</span><input type="text" data-slot="address"></label>
-                            <label><span class="control-label">Gateway</span><input type="text" data-slot="gateway"></label>
+                            <label><span class="control-label">Address</span><input type="text" inputmode="decimal" autocomplete="off" pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" data-slot="address"></label>
+                            <label><span class="control-label">Gateway</span><input type="text" inputmode="decimal" autocomplete="off" pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" data-slot="gateway"></label>
                         </div>
                         <label class="toggle-row compact"><span class="control-label">Bind to router MAC</span><input type="checkbox" role="switch" data-slot="bindToRouter"></label>
-                        <label class="field-row"><span class="control-label">Router MAC</span><input type="text" data-slot="routerMac"></label>
+                        <label class="field-row"><span class="control-label">Router MAC</span><input type="text" autocomplete="off" spellcheck="false" pattern="[0-9A-Fa-f]{2}([:\-][0-9A-Fa-f]{2}){5}" data-slot="routerMac"></label>
                     </article>
                 </template>
             </section>
         </div>
 
         <div class="panel layout" id="panel-advanced" data-panel="advanced" role="region" aria-labelledby="page-title" hidden>
-            <section style="--i: 0" class="card adaptive span-6" aria-labelledby="adaptive-heading">
+            <section style="--i: 0" class="card adaptive span-6" id="adaptive-card" data-mode="off" aria-labelledby="adaptive-heading">
                 <header class="card-head">
                     <h2 class="eyebrow" id="adaptive-heading">Adaptive mode</h2>
-                    <span class="lock-chip">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v10h-13z"/></svg>
-                        Read-only
-                    </span>
                 </header>
-                <fieldset class="control-set" disabled>
-                    <legend class="visually-hidden">Adaptive mode, shown but not editable yet</legend>
+                <fieldset class="control-set" data-edit disabled>
+                    <legend class="visually-hidden">Adaptive mode</legend>
                     <label class="toggle-row first">
                         <span><span class="control-label">Adaptive mode</span><span class="hint">Lowers the current when the grid sags</span></span>
                         <input type="checkbox" role="switch" data-control="adaptiveEnabled">
@@ -496,26 +591,40 @@
                             <label><input type="radio" name="adaptive-mode" value="power" data-control="adaptiveMode"><span>Power</span></label>
                         </div>
                     </div>
-                    <div class="toggle-row">
-                        <span class="control-label">Undervoltage threshold</span>
-                        <span class="toggle-value" data-text="adaptiveVoltage">—</span>
+                    <div class="toggle-row" data-for-mode="voltage">
+                        <span><span class="control-label">Undervoltage threshold</span><span class="hint" id="adaptive-voltage-range"></span></span>
+                        <span class="toggle-value">
+                            <span class="view-only" data-text="adaptiveVoltage">—</span>
+                            <span class="unit-field edit-only"><input type="number" min="160" max="220" step="1" inputmode="numeric" required aria-label="Undervoltage threshold, V" id="adaptive-voltage-input" data-control="adaptiveVoltage"><small>V</small></span>
+                        </span>
                     </div>
-                    <dl class="readout-row">
-                        <div><dt>Voltage drop now</dt><dd data-text="adaptiveVoltageDrop">—</dd></div>
+                    <div class="mode-detail" data-for-mode="auto">
+                        <dl class="readout-row">
+                            <div><dt>Start voltage</dt><dd data-text="adaptiveVoltageStart">—</dd></div>
+                            <div><dt>Voltage drop now</dt><dd data-text="adaptiveVoltageDrop">—</dd></div>
+                        </dl>
+                        <table class="reaction-table">
+                            <caption>How auto mode answers a drop from the start voltage</caption>
+                            <thead><tr><th scope="col">Voltage drops by</th><th scope="col">Current drops by</th></tr></thead>
+                            <tbody>
+                                <tr><td>6 %</td><td>20 %</td></tr>
+                                <tr><td>8 %</td><td>30 %</td></tr>
+                                <tr><td>10 %</td><td>To the minimum</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <dl class="readout-row" data-for-mode="power">
                         <div><dt>Power held back</dt><dd data-text="adaptivePowerDrop">—</dd></div>
+                        <div><dt>Held back at most</dt><dd data-text="adaptivePowerCap">—</dd></div>
                     </dl>
                 </fieldset>
             </section>
             <section style="--i: 1" class="card options span-6" aria-labelledby="options-heading">
                 <header class="card-head">
                     <h2 class="eyebrow" id="options-heading">Charger options</h2>
-                    <span class="lock-chip">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v10h-13z"/></svg>
-                        Read-only
-                    </span>
                 </header>
-                <fieldset class="control-set" disabled>
-                    <legend class="visually-hidden">Charger options, shown but not editable yet</legend>
+                <fieldset class="control-set" data-edit disabled>
+                    <legend class="visually-hidden">Charger options</legend>
                     <label class="toggle-row first">
                         <span class="control-label">Rotate display</span>
                         <input type="checkbox" role="switch" data-control="rotateDisplay">
@@ -530,7 +639,10 @@
                     </div>
                     <div class="toggle-row">
                         <span class="control-label">Minimum voltage</span>
-                        <span class="toggle-value" data-text="minVoltage">—</span>
+                        <span class="toggle-value">
+                            <span class="view-only" data-text="minVoltage">—</span>
+                            <select class="edit-only" id="min-voltage-select" aria-label="Minimum voltage" data-number data-control="minVoltage"></select>
+                        </span>
                     </div>
                     <div class="control">
                         <div class="control-label">Charger page language</div>
@@ -543,20 +655,16 @@
                     </div>
                     <div class="toggle-row danger-row">
                         <span><span class="control-label">Factory reset</span><span class="hint">Erases the charger's settings</span></span>
-                        <button type="button" class="ghost-button danger">Reset</button>
+                        <button type="button" class="ghost-button danger" data-action="factoryReset">Reset</button>
                     </div>
                 </fieldset>
             </section>
             <section style="--i: 2" class="card cloud span-5" aria-labelledby="cloud-heading">
                 <header class="card-head">
                     <h2 class="eyebrow" id="cloud-heading">Grizzl-E cloud</h2>
-                    <span class="lock-chip">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v10h-13z"/></svg>
-                        Read-only
-                    </span>
                 </header>
-                <fieldset class="control-set" disabled>
-                    <legend class="visually-hidden">Cloud connection, shown but not editable yet</legend>
+                <fieldset class="control-set" data-edit disabled>
+                    <legend class="visually-hidden">Cloud connection</legend>
                     <label class="toggle-row first">
                         <span><span class="control-label">Connect to the cloud</span><span class="hint">OCPP link to the Grizzl-E app and remote control</span></span>
                         <input type="checkbox" role="switch" data-control="cloudEnabled">
@@ -569,6 +677,10 @@
                         <span class="control-label">Status</span>
                         <span class="toggle-value" data-text="cloud">—</span>
                     </div>
+                    <div class="toggle-row">
+                        <span><span class="control-label">Serial registration</span><span class="hint">Set on the charger's own page</span></span>
+                        <span class="toggle-value" data-text="registration">—</span>
+                    </div>
                 </fieldset>
             </section>
 
@@ -577,27 +689,85 @@
                     <h2 class="eyebrow" id="device-heading">Device</h2>
                 </header>
                 <p class="warning" id="clock-warning" hidden>The charger says its clock is unavailable, so schedules and rates may switch at the wrong time. Check its clock battery.</p>
+                <p class="warning" id="firmware-warning" hidden>The charger marks its firmware as not verified. Its own update page can install a checked version.</p>
                 <dl class="spec">
                     <div><dt>Model</dt><dd data-text="model">—</dd></div>
                     <div><dt>Serial</dt><dd data-text="serial">—</dd></div>
                     <div><dt>Firmware</dt><dd data-text="firmwareMain">—</dd></div>
                     <div><dt>Wi-Fi module</dt><dd data-text="firmwareWifi">—</dd></div>
                     <div><dt>Firmware checksum</dt><dd data-text="firmwareChecksum">—</dd></div>
+                    <div><dt>Firmware check</dt><dd data-text="firmwareCheck" id="firmware-check">—</dd></div>
                     <div><dt>Address</dt><dd data-text="address">—</dd></div>
                     <div><dt>MAC address</dt><dd id="unit-mac">—</dd></div>
                     <div><dt>Wi-Fi signal</dt><dd><span class="bars" data-bars="0" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span data-text="signal">—</span></dd></div>
                     <div><dt>Charger clock</dt><dd><span data-text="clock">—</span> <span class="muted" data-text="timeZone"></span> <span class="drift" id="clock-drift-short" hidden></span></dd></div>
                     <div><dt>Clock battery</dt><dd><span data-text="battery">—</span> V</dd></div>
                 </dl>
+                <div class="toggle-row device-update">
+                    <span><span class="control-label">Firmware update</span><span class="hint">Opens the charger's own update page in a new tab. It asks for the charger's login.</span></span>
+                    <a class="ghost-button" id="firmware-update" href="#" target="_blank" rel="noopener noreferrer">Open update page</a>
+                </div>
             </section>
         </div>
         </main>
 
         <footer class="footer">
-            <span>Read-only preview · nothing on this page can change the charger</span>
+            <span><span id="footer-mode"></span> <button type="button" class="link-button" id="lock-device" hidden>Lock this device</button></span>
             <span>Refreshes every 2 s while open</span>
         </footer>
     </div>
 </div>
+
+<dialog class="dialog" id="unlock-dialog" aria-labelledby="unlock-title">
+    <form class="dialog-form" id="unlock-form" method="dialog">
+        <h2 class="dialog-title" id="unlock-title">Unlock editing</h2>
+        <p class="dialog-text">Enter the password of the charger's own page. This device then stays unlocked for 30 days.</p>
+        <label class="field-row"><span class="control-label">Password</span><input type="password" id="unlock-password" autocomplete="current-password"></label>
+        <p class="dialog-error" id="unlock-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+            <button type="button" class="ghost-button" data-dismiss>Cancel</button>
+            <button type="submit" class="solid-button" id="unlock-submit">Unlock</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+    <form class="dialog-form" method="dialog">
+        <h2 class="dialog-title" id="confirm-title"></h2>
+        <p class="dialog-text" id="confirm-text"></p>
+        <div class="dialog-actions">
+            <button type="button" class="ghost-button" data-dismiss>Cancel</button>
+            <button type="submit" class="solid-button" id="confirm-submit" value="confirm"></button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="dialog charge-dialog" id="charge-dialog" aria-labelledby="charge-title">
+    <div class="charge-sheet">
+        <header class="charge-sheet-head">
+            <div>
+                <h2 class="dialog-title" id="charge-title"></h2>
+                <p class="charge-window" id="charge-window"></p>
+            </div>
+            <button type="button" class="ghost-button" data-dismiss>Close</button>
+        </header>
+        <div class="segmented charge-series" role="radiogroup" aria-label="Chart">
+            <label><input type="radio" name="charge-series" value="current" checked><span>Current</span></label>
+            <label><input type="radio" name="charge-series" value="power"><span>Power</span></label>
+            <label><input type="radio" name="charge-series" value="voltage"><span>Voltage</span></label>
+            <label><input type="radio" name="charge-series" value="temperature"><span>Temperature</span></label>
+        </div>
+        <figure class="charge-chart" id="charge-chart">
+            <div class="charge-chart-y" aria-hidden="true"><span id="charge-chart-high"></span><span id="charge-chart-low"></span></div>
+            <svg viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-labelledby="charge-title"></svg>
+            <div class="charge-chart-x" id="charge-chart-x" aria-hidden="true"></div>
+        </figure>
+        <div class="charge-groups" id="charge-groups"></div>
+        <div class="charge-rates" id="charge-rates"></div>
+        <p class="dialog-text charge-note" id="charge-note" hidden></p>
+    </div>
+</dialog>
+
+<p class="toast" id="toast" role="status" aria-live="polite" hidden></p>
 </body>
 </html>

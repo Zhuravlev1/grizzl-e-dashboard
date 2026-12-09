@@ -53,16 +53,58 @@ export const AdaptiveModes = Object.freeze({
 
 export const RateNames = Object.freeze(['Primary rate', 'Rate 2', 'Rate 3'])
 
+export const RegistrationStates = Object.freeze([
+    'Not attempted',
+    'In progress',
+    'Registered',
+    'Failed: wrong serial length',
+    'Failed: no Wi-Fi',
+    'Failed: no device ID received',
+    'Failed: serial already registered',
+    'Failed: server error',
+    'Failed: could not connect',
+    'Registered, details updated',
+])
+
 const errorState = 7
+const externalLimitCode = 9
 const minutesPerDay = 1440
 const secondsPerDay = 86_400
 const sensorMissingBelow = -50
 const liveMatchToleranceSeconds = 180
+const unsetTimeLimitFrom = 500_000
+const unsetMoneyLimitAbove = 20_000
+const lowestMinVoltage = 150
+const adaptiveVoltageMargin = 10
+const adaptivePowerCapW = 200
 const numberFormats = new Map()
 const dateFormats = new Map()
 
 function isNumber(value) {
     return typeof value === 'number' && Number.isFinite(value)
+}
+
+function roundTo(value, digits) {
+    return isNumber(value) ? Number(value.toFixed(digits)) : ''
+}
+
+function limitOrNull(value, isUnset) {
+    return isNumber(value) && !isUnset(value) ? value : null
+}
+
+export function adaptiveVoltageFloor(minVoltage) {
+    return (isNumber(minVoltage) ? minVoltage : lowestMinVoltage) + adaptiveVoltageMargin
+}
+
+function registrationLabel(flag) {
+    if (!isNumber(flag)) return '—'
+    return flag in RegistrationStates ? t(RegistrationStates[flag]) : t('Code {code}', { code: flag })
+}
+
+function firmwareCheckLabel(status) {
+    if (status === 1) return t('Verified')
+    if (status === 0) return t('Not verified')
+    return '—'
 }
 
 function pad(value) {
@@ -127,8 +169,32 @@ export function signalStrength(rssi) {
     return { bars: 0, label: 'Very weak' }
 }
 
+function sensorReading(value) {
+    return isNumber(value) && value >= sensorMissingBelow ? value : null
+}
+
 function readTemperature(value) {
-    return isNumber(value) && value >= sensorMissingBelow ? formatNumber(value, 0) : t('N/A')
+    const reading = sensorReading(value)
+    return reading === null ? t('N/A') : formatNumber(reading, 0)
+}
+
+export function toSample(raw, time) {
+    return {
+        t: time,
+        power: raw.powerMeas / 1000,
+        current: raw.curMeas1,
+        voltage: raw.voltMeas1,
+        relayTemp: sensorReading(raw.temperature1),
+        plugTemp: sensorReading(raw.temperature2),
+    }
+}
+
+export function nearestSample(samples, time) {
+    let nearest
+    for (const sample of samples) {
+        if (nearest === undefined || Math.abs(sample.t - time) < Math.abs(nearest.t - time)) nearest = sample
+    }
+    return nearest
 }
 
 function timeZoneLabel(offset) {
@@ -160,6 +226,8 @@ export function toView(raw) {
     const averagePower = sessionHours >= 1 / 60 ? raw.sessionEnergy / sessionHours : undefined
     const adaptive = AdaptiveModes[raw.aiStatus]
     const clockMinutes = Math.floor(chargerSecondsOfDay(raw.systemTime) / 60)
+    const timeLimit = limitOrNull(raw.timeLimit, (value) => value >= unsetTimeLimitFrom)
+    const moneyLimit = limitOrNull(raw.moneyLimit, (value) => value > unsetMoneyLimitAbove)
 
     return {
         tone: state.tone,
@@ -169,6 +237,9 @@ export function toView(raw) {
         signalBars: signal.bars,
         activeRate,
         clockUnavailable: Boolean(raw.timeMsg),
+        firmwareUnverified: raw.verFWStatus === 0,
+        externalLimit: raw.state !== errorState && raw.subState === externalLimitCode,
+        adaptiveMode: adaptive?.key ?? 'off',
         numbers: {
             powerKw: raw.powerMeas / 1000,
             currentA: raw.curMeas1,
@@ -176,6 +247,7 @@ export function toView(raw) {
             limitA: raw.currentSet,
             minA: raw.minCurrent,
             maxA: raw.curDesign,
+            adaptiveVoltageMin: adaptiveVoltageFloor(raw.minVoltage),
         },
         text: {
             stateLabel: t(state.label, { state: raw.state }),
@@ -212,9 +284,9 @@ export function toView(raw) {
             counterACost: formatNumber(raw.IEM1_money, 2),
             counterBEnergy: formatNumber(raw.IEM2, 1),
             counterBCost: formatNumber(raw.IEM2_money, 2),
-            timeLimit: formatHoursMinutes(raw.timeLimit),
+            timeLimit: timeLimit === null ? t('Not set') : formatHoursMinutes(timeLimit),
             energyLimit: withUnit(raw.energyLimit, 1, 'kWh'),
-            moneyLimit: `${formatNumber(raw.moneyLimit, 2)} ${currency}`,
+            moneyLimit: moneyLimit === null ? t('Not set') : `${formatNumber(moneyLimit, 2)} ${currency}`,
             sh1Current: withUnit(raw.sh1CurrentValue, 0, 'A'),
             sh1Energy: withUnit(raw.sh1EnergyValue, 1, 'kWh'),
             sh2Current: withUnit(raw.sh2CurrentValue, 0, 'A'),
@@ -224,6 +296,8 @@ export function toView(raw) {
             adaptiveCurrent: withUnit(raw.aiModecurrent, 0, 'A'),
             adaptiveVoltageDrop: `${formatNumber(raw.aiVoltageDrop, 0)} %`,
             adaptivePowerDrop: withUnit(raw.aiPowerDrop, 0, 'W'),
+            adaptivePowerCap: withUnit(adaptivePowerCapW, 0, 'W'),
+            adaptiveVoltageStart: isNumber(raw.aiVoltageStart) && raw.aiVoltageStart > 0 ? withUnit(raw.aiVoltageStart, 0, 'V') : '—',
             minVoltage: withUnit(raw.minVoltage, 0, 'V'),
             manufacturer: raw.manufacturer ?? '',
             model: raw.model ?? t('Charger'),
@@ -231,9 +305,11 @@ export function toView(raw) {
             firmwareMain: raw.verFWMain?.trim() || '—',
             firmwareWifi: raw.verFWWifi?.trim() || '—',
             firmwareChecksum: raw.fwCRC32 || '—',
+            firmwareCheck: firmwareCheckLabel(raw.verFWStatus),
             address: raw.STA_IP_Addres || '—',
             signal: t('{label} · {rssi} dBm', { label: t(signal.label), rssi: formatNumber(raw.RSSI, 0) }),
             cloud: raw.ocppconnected === 1 ? t('Connected') : t('Not connected'),
+            registration: registrationLabel(raw.SNflag),
             clock: formatClock(clockMinutes),
             timeZone: timeZoneLabel(raw.timeZone),
             battery: formatNumber(raw.vBat, 2),
@@ -244,25 +320,43 @@ export function toView(raw) {
             ignoreLimits: raw.suspendLimits === 1,
             oneCharge: raw.oneCharge === 1,
             timeLimitEnabled: raw.timeLimitS === 1,
+            timeLimitHours: timeLimit === null ? '' : Math.floor(timeLimit / 3600),
+            timeLimitMinutes: timeLimit === null ? '' : Math.floor((timeLimit % 3600) / 60),
             energyLimitEnabled: raw.energyLimitS === 1,
+            energyLimit: roundTo(raw.energyLimit, 1),
             moneyLimitEnabled: raw.moneyLimitS === 1,
+            moneyLimit: moneyLimit === null ? '' : roundTo(moneyLimit, 0),
             sh1Enabled: raw.sh1Enabled === 1,
             sh1Start: formatClock(raw.sh1Start),
             sh1Stop: formatClock(raw.sh1Stop),
             sh1CurrentEnabled: raw.sh1CurrentEnable === 1,
+            sh1Current: roundTo(raw.sh1CurrentValue, 0),
             sh1EnergyEnabled: raw.sh1EnergyEnable === 1,
+            sh1Energy: roundTo(raw.sh1EnergyValue, 1),
             sh2Enabled: raw.sh2Enabled === 1,
             sh2Start: formatClock(raw.sh2Start),
             sh2Stop: formatClock(raw.sh2Stop),
             sh2CurrentEnabled: raw.sh2CurrentEnable === 1,
+            sh2Current: roundTo(raw.sh2CurrentValue, 0),
             sh2EnergyEnabled: raw.sh2EnergyEnable === 1,
+            sh2Energy: roundTo(raw.sh2EnergyValue, 1),
+            rate1: roundTo(rates[0], 2),
+            rate2: roundTo(rates[1], 2),
             rate2Enabled: raw.tarifAEnable === 1,
+            rate2Start: formatClock(raw.tarifAStart),
+            rate2Stop: formatClock(raw.tarifAStop),
+            rate3: roundTo(rates[2], 2),
             rate3Enabled: raw.tarifBEnable === 1,
+            rate3Start: formatClock(raw.tarifBStart),
+            rate3Stop: formatClock(raw.tarifBStop),
             adaptiveEnabled: Boolean(adaptive),
             adaptiveMode: adaptive?.key ?? '',
+            adaptiveVoltage: roundTo(raw.aiVoltage, 0),
+            minVoltage: isNumber(raw.minVoltage) ? String(raw.minVoltage) : '',
             rotateDisplay: raw.displayOrientation === 1,
             timerType: isNumber(raw.timerType) ? String(raw.timerType) : '',
             chargerLanguage: isNumber(raw.lang) ? String(raw.lang) : '',
+            timeZone: isNumber(raw.timeZone) ? String(raw.timeZone) : '',
             cloudEnabled: raw.ocppEnabled === 1,
             cloudOfflineStart: raw.ocppOfflineAva === 1,
         },
@@ -290,6 +384,44 @@ export function toView(raw) {
             ],
         },
     }
+}
+
+const timeLimitParts = Object.freeze(['timeLimitHours', 'timeLimitMinutes'])
+const minTimeZone = -12
+const maxTimeZone = 12
+
+export function toSettingWrite(control, value, siblings = {}) {
+    if (timeLimitParts.includes(control)) {
+        const parts = { ...siblings, [control]: value }
+        const hours = Number(parts.timeLimitHours) || 0
+        const minutes = Number(parts.timeLimitMinutes) || 0
+        return { name: 'timeLimit', value: hours * 3600 + minutes * 60, shown: { timeLimitHours: hours, timeLimitMinutes: minutes } }
+    }
+    if (control === 'adaptiveEnabled') {
+        if (!value) return { name: 'adaptiveMode', value: 'off', shown: { adaptiveEnabled: false, adaptiveMode: '' } }
+        const mode = siblings.adaptiveMode || AdaptiveModes[1].key
+        return { name: 'adaptiveMode', value: mode, shown: { adaptiveEnabled: true, adaptiveMode: mode } }
+    }
+    if (control === 'adaptiveMode') return { name: 'adaptiveMode', value, shown: { adaptiveEnabled: true, adaptiveMode: value } }
+    return { name: control, value, shown: { [control]: value } }
+}
+
+export function deviceClock(nowMs, offsetMinutes) {
+    const zone = -offsetMinutes / 60
+    const fitsCharger = Number.isInteger(zone) && zone >= minTimeZone && zone <= maxTimeZone
+    return fitsCharger ? { time: Math.round(nowMs / 1000), zone } : { time: Math.round(nowMs / 1000) }
+}
+
+export function timeZoneOptions() {
+    return Array.from({ length: maxTimeZone - minTimeZone + 1 }, (_, index) => {
+        const zone = minTimeZone + index
+        return { value: String(zone), label: timeZoneLabel(zone) }
+    })
+}
+
+export function toScanEntry(network) {
+    const signal = signalStrength(network.rssi)
+    return { name: network.name, bars: signal.bars, signal: t('{label} · {rssi} dBm', { label: t(signal.label), rssi: formatNumber(network.rssi, 0) }) }
 }
 
 export function clockDrift(systemTime, nowMs, deviceOffsetMinutes) {

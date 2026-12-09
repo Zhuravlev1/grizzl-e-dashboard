@@ -12,6 +12,7 @@ import {
     formatNumber,
     LimitReasons,
     RateNames,
+    RegistrationStates,
     toNetworkView,
     toSessions,
     toView,
@@ -25,7 +26,14 @@ const snapshot = await readFixture('main.json')
 const log = await readFixture('sessions.json')
 const init = await readFixture('init.json')
 const page = await read('../public/index.html')
-const scripts = { app: await read('../public/app.js'), model: await read('../public/model.js') }
+const scripts = {
+    app: await read('../public/app.js'),
+    model: await read('../public/model.js'),
+    editor: await read('../public/editor.js'),
+    api: await read('../public/api.js'),
+    events: await read('../public/events.js'),
+    charges: await read('../public/charges.js'),
+}
 
 const hasLetter = /\p{L}/u
 const hasLatin = /[A-Za-z]/
@@ -46,10 +54,10 @@ function staticStrings(html) {
 function translatedLiterals(source) {
     const calls = [...source.matchAll(/\bt\(\s*(['"])((?:\\.|(?!\1).)*)\1/g)].map(([, , text]) => text.replace(/\\(.)/g, '$1'))
     const plurals = [...source.matchAll(/\bother:\s*'([^']+)'/g)].map(([, text]) => text)
-    const tables = [...source.matchAll(/const (?:Tabs|ServerErrors|ConnectionLabels|ThemeLabels|ChartSeries) = Object\.freeze\(\{([\s\S]*?)\}\)\n/g)].flatMap(([, block]) =>
-        [...block.matchAll(/:\s*'([^']+)'/g)].map(([, text]) => text),
+    const tables = [...source.matchAll(/const (?:Tabs|ServerErrors|ConnectionLabels|ThemeLabels|ChartSeries|ChargeSeries|PlugStatuses|FirmwareSteps|SessionStarts|SessionEnds) = Object\.freeze\(\{([\s\S]*?)\}\)\n/g)].flatMap(([, block]) =>
+        [...block.matchAll(/:\s*(['"])((?:(?!\1).)+)\1/g)].map(([, , text]) => text),
     )
-    return [...new Set([...calls, ...plurals, ...tables])]
+    return [...new Set([...calls, ...plurals, ...tables])].filter((text) => !keptAsIs.has(text))
 }
 
 describe('Ukrainian dictionary', () => {
@@ -61,6 +69,10 @@ describe('Ukrainian dictionary', () => {
     for (const { case: name, source } of [
         { case: 'the app', source: scripts.app },
         { case: 'the model', source: scripts.model },
+        { case: 'the editor', source: scripts.editor },
+        { case: 'the server error table', source: scripts.api },
+        { case: 'the event log', source: scripts.events },
+        { case: 'the recorded charges', source: scripts.charges },
     ]) {
         it(`translates every string ${name} passes to the translator`, () => {
             const missing = translatedLiterals(source).filter((text) => !Object.hasOwn(uk, text))
@@ -75,6 +87,7 @@ describe('Ukrainian dictionary', () => {
             ...ErrorReasons,
             ...Object.values(AdaptiveModes).map((mode) => mode.label),
             ...RateNames,
+            ...RegistrationStates,
         ]
         assert.deepEqual(
             labels.filter((label) => !Object.hasOwn(uk, label)),

@@ -1,10 +1,10 @@
 # Grizzl-E dashboard
 
-A local page for a Grizzl-E charger (EVEUS Pro hardware) that reads the charger's own web API.
+A local page for a Grizzl-E charger (EVEUS Pro hardware) that reads and changes the charger
+through its own web API.
 
-This version is read-only. The page shows live readings, session history and every setting with
-its current value, but the controls are disabled and the local server has no route that writes to
-the charger.
+The page shows live readings, session history and every setting with its current value. It opens
+in view mode; **Edit** in the header turns the controls on, after the charger page's password.
 
 ## Run
 
@@ -18,9 +18,10 @@ npm start               # or: npm run dev, to restart on changes
 Open http://localhost:8740. With `HOST=0.0.0.0` the server also prints the address to open it
 from a phone on the same Wi-Fi.
 
-The page has four tabs, following the charger's own page: Home (live status, session, quick
-controls, chart, history), Schedule (windows, rates, limits, the charger clock), Network (Wi-Fi,
-hotspot, page login) and Advanced (adaptive mode, charger options, cloud, device). Each has its own
+The page has five tabs: Home (live status, session, quick controls, chart, recent sessions),
+Schedule (windows, rates, limits, the charger clock), History (recorded charges, and sessions and
+events from the charger's own log), Network (Wi-Fi, hotspot, page login) and Advanced (adaptive mode, charger
+options, cloud, device). Each has its own
 address, such as `/#schedule`, so a reload or a bookmark opens the same tab. They sit in a sidebar
 on a wide screen and in a bottom bar on a phone.
 
@@ -34,41 +35,167 @@ Ukrainian lives in `public/uk.js`, keyed by the English text it replaces. Text w
 `test/i18n.test.mjs` fails when a string in either place has no Ukrainian entry, so a new label
 cannot ship in English only.
 
+## Editing
+
+Press **Edit** and enter the password of the charger's own page, the one in `.env`. The browser
+then stays unlocked for 30 days; **Lock this device** in the footer forgets it sooner. Unlocking is
+per browser, so a phone and a laptop each unlock once. If the charger's page has no password, an
+empty one unlocks.
+
+While editing, every switch, slider, field and picker writes to the charger the moment it changes,
+and a short note confirms it or says why the charger refused. A control keeps the value you gave it
+for a few seconds, so the two-second refresh does not flick it back before the charger catches up.
+
+Some changes ask first, because they cannot be undone or can take the charger off the network:
+resetting a counter, turning every limit and schedule off, a factory reset, and every save on the
+Network tab.
+
+The Network tab works as a form instead. Wi-Fi, hotspot and page login each have their own Save
+button, which lights up once something in that section changed. A password field left empty keeps
+the saved password, and **Scan for networks** lists what the charger can hear, with a button to
+put each one into a slot.
+
+- **Wi-Fi** saves all three networks, static IP and MAC binding at once. The charger restarts to
+  apply it and is off the network for about a minute. If a name or password is wrong, it cannot
+  come back: join its own hotspot and open `http://192.168.4.1` to fix it. That is why the hotspot
+  is best left on "Always on".
+- **Hotspot** changes when the charger's own Wi-Fi is on, and its name and password. A new name or
+  password restarts the charger.
+- **Page login** changes the login of the charger's page, which is also the login this server
+  uses. The server tries the new login until the charger answers to it, then writes it into
+  `.env`, so it keeps working after a restart. Every unlocked browser has to unlock again with the
+  new password. If the charger does not come back within 45 seconds, the page says so and the new
+  login has to go into `.env` by hand.
+
 ## How it works
 
 ```
-browser ──GET /api/status───▶ server.mjs ──POST /main──────────▶ charger
-browser ──GET /api/sessions─▶ server.mjs ──POST /get_logResult─▶ charger
-browser ──GET /api/network──▶ server.mjs ──POST /init──────────▶ charger
+browser ──GET  /api/status─────────────▶ server.mjs ──POST /main──────────▶ charger
+browser ──GET  /api/sessions───────────▶ server.mjs ──POST /get_logResult─▶ charger
+browser ──GET  /api/network────────────▶ server.mjs ──POST /init──────────▶ charger
+browser ──POST /api/settings───────────▶ server.mjs ──POST /pageEvent─────▶ charger
+browser ──POST /api/actions────────────▶ server.mjs ──POST /pageEvent─────▶ charger
+browser ──POST /api/network/station────▶ server.mjs ──POST /config────────▶ charger
+browser ──POST /api/network/hotspot────▶ server.mjs ──POST /configAP──────▶ charger
+browser ──POST /api/network/page-access▶ server.mjs ──POST /configHttp────▶ charger
+browser ──POST /api/network/scan───────▶ server.mjs ──POST /scan, /scanResult▶ charger
+browser ──GET  /api/events─────────────▶ server.mjs ──POST /getLogData─────▶ charger
+browser ──GET  /api/events.csv─────────▶ server.mjs ──POST /getLogData─────▶ charger
+browser ──GET  /api/charges────────────▶ server.mjs ──reads───────────────▶ data/charges/
+browser ──GET  /api/charge?id=…────────▶ server.mjs ──reads───────────────▶ data/charges/
 ```
 
 `server.mjs` holds the login, so it never reaches the browser, and it caches answers (one second
-for status, fifteen for sessions, thirty for network settings), so several open tabs ask the
-charger only once.
+for status, fifteen for sessions, thirty for network settings, a minute for the event log), so
+several open tabs ask the charger only once. A write clears the cache it affects, so the next read
+shows the new value.
+
+The charger serves one HTTP connection at a time and drops the one in progress when another
+arrives, so `charger.mjs` queues every request, reads and writes alike, and sends the next only
+when the last has answered.
 
 `/init` returns every Wi-Fi password and the page password in plain text. The server never passes
 it on: `network.mjs` picks the fields the page shows and replaces each password with
 `passwordSet: true | false`, and only that projection is cached. The page has no login of its own,
 so anyone on the home network can open it; that is why the passwords stay on the server.
 
-`public/model.js` turns the charger's raw fields into what the page shows; the labels follow the
-charger's own web page. `public/app.js` polls every two seconds while the tab is visible and keeps
-the last fifteen minutes of readings in `localStorage` for the chart.
+Writes go through `/api/edit` first:
+
+- `POST /api/edit` checks the password against the one in `.env` and sets an `HttpOnly`,
+  `SameSite=Strict` cookie. The cookie is an HMAC keyed by that password, so changing the charger's
+  password ends every unlock. `DELETE /api/edit` clears it.
+- Every write needs that cookie, a JSON body and a request from this page itself (`Origin` and
+  `Sec-Fetch-Site`), so another site open in the same browser cannot change the charger.
+- `writes.mjs` turns each change into the exact form the charger's page posts, and refuses a value
+  outside what the charger accepts before anything is sent.
+- Writes go to the charger one at a time. The log names each write's endpoint and field, never its
+  value.
+- The charger answers a refused write with HTTP 200 and the reason in the body, so each write says
+  which answer means success: `OK` for `/pageEvent` and `/ocppEvent`, an empty body for `/config`,
+  `/configAP` and `/configHttp`. Anything else comes back as `422 charger_refused` with the
+  charger's words, and the page shows them instead of "Saved".
+
+The browser sends network changes as a difference: what changed, with an empty password meaning
+"keep it". The server reads `/init` again, applies the change and posts the full form, so passwords
+never travel to the page and back.
+
+`public/model.js` turns the charger's raw fields into what the page shows, and the edited values
+back into settings; the labels follow the charger's own web page. `public/app.js` polls every two
+seconds while the tab is visible and keeps the last fifteen minutes of readings in `localStorage`
+for the chart. The chart draws power, current, voltage, or both temperatures (relay and plug) as
+two lines; hovering it, tapping it or the arrow keys read out the values at one moment, and Escape
+or a tap elsewhere puts it back to now. `public/editor.js` runs edit mode: the unlock, each write, the confirmations and the
+Network forms.
+
+The History tab reads the charger's event log while it is open, once a minute. `events.mjs` parses
+the CSV on the server; `public/events.js` rebuilds each charging session from its start, meter
+readings and end, names each event in plain words, groups them by day and folds a run of the same
+event (Wi-Fi lost ×12) into one line. "Key events" hides the cloud chatter (heartbeats, meter
+readings, acknowledgements); "Everything" shows every row. The list shows 20 events a page, newest
+first, with Newer and Older to page through. Download CSV saves the raw log. The charger has no way
+to read part of the log, so the server always reads it whole (cached for a minute); the summary and
+the sessions come from that same read and cost nothing extra.
+
+### Recorded charges
+
+The charger keeps no readings inside a charge: `/get_logResult` holds the last four sessions as
+totals, and the event log has meter readings only while the cloud is connected. The Grizzl-E app's
+charge details come from the cloud, which stored those readings. So the server records each charge
+itself.
+
+`charges.mjs` reads `/main` every 10 seconds (it shares the status cache, so it costs the charger no
+extra request while a page is open). While `sessionStarted` is 1 it appends one line to
+`data/charges/<start>.jsonl`: this computer's time, voltage, current, power, the session's kWh and
+cost as the charger counts them, both temperatures, and the active rate with its price. It writes a
+start line when the session begins and an end line when it stops. An 8-hour charge is about 350 KB.
+
+The History tab lists the recorded charges; one opens with a chart (current, power, voltage or
+temperature), the totals, average current, peak power, the voltage range, the time plugged in
+against the time actually charging, and the energy and cost under each rate. The split by rate
+follows which rate the charger reported as active at each reading, and the cost is the charger's own.
+
+It records only while the server runs. Started part-way into a charge, it carries on: what came
+before it is one sum, and the detail says how far in it began. Restarted during a charge, it picks
+the same file up again; if the charge ended while it was down, it closes the file at its last
+reading. `DATA_DIR` moves the folder, and `RECORD_INTERVAL_MS` changes the 10 seconds. `data/` is
+in `.gitignore`.
+
+### Event log limits
+
+The log has limits worth knowing. Session energy is the last meter reading logged, one about every
+16 minutes, so it can be a little short. Events written before the charger set its clock after a
+power cut have no time, and are filed under the day that follows. Rows stay in the order the charger
+wrote them even when its clock went back, and the list says so where it happened.
 
 ## Charger API notes
 
 Everything is a `POST` with HTTP basic auth.
 
-| Endpoint          | Does                                                                     |
-| ----------------- | ------------------------------------------------------------------------ |
-| `/main`           | Returns live state, meters, limits, schedules, rates, firmware           |
-| `/get_logResult`  | Returns recent sessions: start date and time, duration, kWh, cost        |
-| `/init`           | Returns Wi-Fi and login settings, passwords in plain text                |
-| `/pageEvent`      | Writes one setting as a form body `name=value`, hotspot `broadcastMode` too |
-| `/config`         | Writes all three Wi-Fi networks, static IP, MAC binding and DNS at once  |
-| `/configAP`       | Writes the hotspot: `ssidNameAP`, `ssidPasswordAP`, `ssidPasswordAPConf` |
-| `/configHttp`     | Writes the page login: `httpUsername`, `httpPassword`, `httpPasswordConf` |
-| `/scan`, `/scanResult` | Starts a Wi-Fi scan on the charger, then reads its result           |
+| Endpoint               | Does                                                                         |
+| ---------------------- | ---------------------------------------------------------------------------- |
+| `/main`                | Returns live state, meters, limits, schedules, rates, firmware               |
+| `/get_logResult`       | Returns recent sessions: start date and time, duration, kWh, cost            |
+| `/init`                | Returns Wi-Fi and login settings, passwords in plain text                    |
+| `/pageEvent`           | Writes one setting as a form body `name=value`                               |
+| `/ocppEvent`           | The same, for the cloud settings `ocppEnabled` and `ocppOfflineAva`          |
+| `/config`              | Writes all three Wi-Fi networks, static IP, MAC binding and DNS at once      |
+| `/configAP`            | Writes the hotspot: `ssidNameAP`, `ssidPasswordAP`, `ssidPasswordAPConf`     |
+| `/configHttp`          | Writes the page login: `httpUsername`, `httpPassword`, `httpPasswordConf`    |
+| `/scan`, `/scanResult` | Starts a Wi-Fi scan; `/main` reports `scanComplete: 1`, then read the result |
+| `/getLogData`          | Returns the whole event log as CSV, oldest first, with no paging             |
+| `/cleanLogData`        | **Erases the event log. The dashboard never calls it.**                      |
+| `/autoupdate`          | The charger's own firmware update page, linked from the Device card          |
+
+`/getLogData` columns are `TS,Src,Evt,cId,Data0,Data1,Data2,v1,v2,v3,c1,c2,c3,power,energy`. `TS`
+is the charger's local time, `0000-00-00T00:00:00` or a year-2000 date until its clock is set.
+`Src` is `SYS` (power on, offline mode), `WI` (Wi-Fi), `WS` (the cloud socket), `TX`/`RX` (OCPP
+messages to and from the cloud) or `OFF` (OCPP messages saved while offline). `MeterValues` rows
+carry volts, amps, kW and the session's Wh; `Data2` carries the session id on the start, meter,
+stop and remote-stop rows. About 80 KB covered four months and took a second to read.
+
+`/pageEvent` and `/ocppEvent` also want the field's name in a `pageEvent` header, spelled with that
+capital E, and `Content-type: application/x-www-form-urlencoded`. Node's `fetch` lowercases header
+names, so `charger.mjs` posts with `node:http`.
 
 `/config` takes every field in one body, passwords included: `ssidName`, `ssidPassword`, the same
 with `2` and `3`, `WifiMode` (3 joins Wi-Fi, 2 is hotspot only), `mac_bind*`, `STA_MAC*`,
@@ -76,26 +203,32 @@ with `2` and `3`, `WifiMode` (3 joins Wi-Fi, 2 is hotspot only), `mac_bind*`, `S
 `stat_nm`), `dns1` and `dns2`. Its page checks only that a password is empty or at least 8 ASCII
 characters.
 
-### Writing network settings later
-
-Because `/config` resends every password, the browser should send only what changed, with an
-empty password meaning "keep it". The server then reads `/init` again, applies the change and posts
-the full body, so passwords still never reach the page. Two cautions for that version:
-
-- A wrong network, static IP or MAC binding takes the charger off Wi-Fi. Keep the hotspot on
-  "Always on" as the way back in (its page is then at `192.168.4.1` on the charger's own Wi-Fi),
-  and ask before saving.
-- Changing the page login through `/configHttp` also changes the login this server uses, so it has
-  to update `.env` in the same step or it locks itself out.
-
 Fields worth knowing:
 
 - `state`: 0 power up, 1 self-test, 2 standby, 3 car connected, 4 charging, 5 complete,
   6 disabled, 7 error. `subState` is the limit reason, or the error reason when `state` is 7.
 - `evseEnabled` is inverted: `1` means charging is stopped.
-- `tarif`, `tarifAValue` and `tarifBValue` are in hundredths (`432` is 4.32 per kWh).
+- `subState` 9 (outside an error) means the cloud is setting the current through an OCPP charging
+  profile. The charger then answers `OK` to a `currentSet` write and ignores it, so the dashboard
+  disables the current limit, says the cloud app holds it, and the server refuses the write with
+  `409 external_limit`. Change the current in the app instead.
+- `tarif`, `tarifAValue` and `tarifBValue` are in hundredths (`432` is 4.32 per kWh), both ways.
+- `energyLimit` reads in kWh but is written in Wh; `timeLimit` is written in seconds.
+- `timeLimit` reads 500000 or more and `moneyLimit` more than 20000 when the limit was never set;
+  the page shows them as not set.
+- The undervoltage threshold `aiVoltage` runs from `minVoltage` + 10 to 220 V; the server refuses
+  anything outside that.
+- In auto adaptive mode `aiVoltageStart` is the voltage measured at the start, and the current drops
+  20 % at a 6 % voltage drop, 30 % at 8 % and to the minimum at 10 %. Power mode holds back at most
+  200 W.
+- `verFWStatus` 0 marks the firmware as not verified. `SNflag` is the result of the serial number
+  registration done on the charger's own page.
 - `sh1Start`, `tarifAStart` and the other window times are minutes after midnight.
-- `systemTime` is already in the charger's local time, offset by `timeZone` hours from UTC.
+- `aiMode` writes adaptive mode (0 off, 1 voltage, 2 auto, 3 power) and reads back as `aiStatus`.
+- `chargeNow=0` turns off every limit and schedule. `rstEM1`, `rstEM2` and `factoryReset` are sent
+  with no value, as the charger's own page does.
+- `systemTime` is already in the charger's local time, offset by `timeZone` hours from UTC. To set
+  the clock, write `timeZone` first, then `systemTime` as Unix seconds.
 
 ## Test
 
@@ -103,4 +236,18 @@ Fields worth knowing:
 npm test
 ```
 
-The fixtures in `test/fixtures` are real answers from the charger; `init.json` has its passwords replaced with fake ones.
+The fixtures in `test/fixtures` are real answers from the charger; `init.json` has its passwords
+replaced with fake ones.
+
+`test/server.test.mjs` starts `server.mjs` against `tools/fake-charger.mjs`, a stand-in that
+speaks the same API, applies the writes it receives and records them, so every write path is
+tested without touching the real charger. Run it on its own to try edit mode by hand:
+
+```bash
+PORT=8751 node tools/fake-charger.mjs
+CHARGER_URL=http://127.0.0.1:8751 CHARGER_USER=owner CHARGER_PASSWORD=charger-pass \
+  PORT=8752 ENV_FILE=/tmp/fake.env node server.mjs
+```
+
+`ENV_FILE` points the login rewrite at a scratch file, so a page-login change against the fake
+leaves the real `.env` alone.

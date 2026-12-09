@@ -1,28 +1,38 @@
+import { chargeChart, toChargeDetail, toChargeRow } from './charges.js'
+import { EventFilters, toEventLog } from './events.js'
 import {
+    adaptiveVoltageFloor,
     clockDrift,
     currency,
     describeClockDrift,
     formatClock,
     formatNumber,
     liveSessionStart,
+    nearestSample,
     splitWindow,
     summarizeSessions,
     toNetworkView,
+    toSample,
     toSessions,
     toView,
 } from './model.js'
-import { applyLocale, isLocale, locale, Locales, localizeTree, setLocale, t, tc } from './i18n.js'
+import { describeError, getJson } from './api.js'
+import { byId, element } from './dom.js'
+import { createEditor } from './editor.js'
+import { applyLocale, dateLocale, isLocale, locale, Locales, localizeTree, setLocale, t, tc } from './i18n.js'
 
 setLocale(document.documentElement.lang)
 localizeTree(document.body)
 delete document.documentElement.dataset.localizing
 
 const pollIntervalMs = 2000
-const requestTimeoutMs = 5000
 const staleAfterMs = 6000
 const offlineAfterMs = 20_000
 const sessionsRefreshMs = 60_000
 const networkRefreshMs = 5 * 60_000
+const eventsRefreshMs = 60_000
+const eventsTimeoutMs = 30_000
+const adaptiveVoltageCeiling = 220
 const localeStorageKey = 'grizzl-e.locale'
 const themeStorageKey = 'grizzl-e.theme'
 const Themes = Object.freeze({ Auto: 'auto', Light: 'light', Dark: 'dark' })
@@ -30,23 +40,16 @@ const ThemeLabels = Object.freeze({ [Themes.Auto]: 'Auto', [Themes.Light]: 'Ligh
 const themeCycle = Object.freeze([Themes.Auto, Themes.Light, Themes.Dark])
 const LocaleCodes = Object.freeze({ [Locales.En]: 'EN', [Locales.Uk]: 'UA' })
 const LocaleNames = Object.freeze({ [Locales.En]: 'English', [Locales.Uk]: 'Українська' })
-const ServerErrors = Object.freeze({
-    timeout: 'The charger did not answer in time.',
-    unreachable: 'Cannot reach the charger.',
-    unauthorized: 'The charger rejected the login from .env.',
-    upstream_status: 'The charger answered with an error.',
-    invalid_response: 'The charger answered with something that is not JSON.',
-})
 const Tabs = Object.freeze({
     home: { title: 'Home', sub: 'Live status, this session and recent charging' },
     schedule: { title: 'Schedule', sub: 'Charging windows, rates, session limits and the clock' },
+    history: { title: 'History', sub: "Sessions and events from the charger's own log" },
     network: { title: 'Network', sub: 'Wi-Fi networks, the charger hotspot and page access' },
     advanced: { title: 'Advanced', sub: 'Adaptive mode, charger options, cloud and device' },
 })
 const defaultTab = 'home'
-const cyrillicLetter = /\p{Script=Cyrillic}/u
-const cyrillicLetterEms = 0.76
-const otherLetterEms = 0.48
+const stateLetterSpacingEms = 0.01
+const measureContext = document.createElement('canvas').getContext('2d')
 const historyWindowMs = 15 * 60_000
 const historyGapMs = 10_000
 const historyStorageKey = 'grizzl-e.history.v1'
@@ -60,13 +63,26 @@ const svgNamespace = 'http://www.w3.org/2000/svg'
 const chartGridSteps = 4
 const niceFactors = [1, 2, 2.5, 5, 10]
 
+const chartTipFlipAt = 0.55
+
 const ChartSeries = Object.freeze({
-    power: { unit: 'kW', digits: 2, read: (sample) => sample.power, fromZero: true, minimumSpan: 1 },
-    current: { unit: 'A', digits: 1, read: (sample) => sample.current, fromZero: true, minimumSpan: 8 },
-    voltage: { unit: 'V', digits: 0, read: (sample) => sample.voltage, fromZero: false, minimumSpan: 8 },
+    power: { unit: 'kW', digits: 2, fromZero: true, minimumSpan: 1, lines: [{ read: (sample) => sample.power }] },
+    current: { unit: 'A', digits: 1, fromZero: true, minimumSpan: 8, lines: [{ read: (sample) => sample.current }] },
+    voltage: { unit: 'V', digits: 0, fromZero: false, minimumSpan: 8, lines: [{ read: (sample) => sample.voltage }] },
+    temperature: {
+        unit: '°C',
+        digits: 0,
+        fromZero: false,
+        minimumSpan: 10,
+        lines: [
+            { label: 'Relay', read: (sample) => sample.relayTemp },
+            { label: 'Plug', read: (sample) => sample.plugTemp },
+        ],
+    },
 })
 
-const byId = (id) => document.getElementById(id)
+const ChartKeySteps = Object.freeze({ ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity })
+const sampleTimeFormats = new Map()
 
 const dom = {
     texts: [...document.querySelectorAll('[data-text]')],
@@ -78,6 +94,8 @@ const dom = {
     plug: byId('plug'),
     sessionSince: byId('session-since'),
     currentRange: byId('current-limit'),
+    currentRangeValue: byId('current-limit-value'),
+    currentInputs: [...document.querySelectorAll('.current-input')],
     gaugeFill: byId('gauge-fill'),
     gaugeFloor: byId('gauge-floor'),
     gaugeLimit: byId('gauge-limit'),
@@ -88,15 +106,60 @@ const dom = {
     timelineSchedules: byId('timeline-schedules'),
     timelineNow: byId('timeline-now'),
     clockWarning: byId('clock-warning'),
+    firmwareWarning: byId('firmware-warning'),
+    externalLimitNote: byId('external-limit-note'),
+    firmwareCheck: byId('firmware-check'),
+    firmwareUpdate: byId('firmware-update'),
+    adaptiveCard: byId('adaptive-card'),
+    adaptiveSwitch: document.querySelector('[data-control="adaptiveEnabled"]'),
+    adaptiveBlocks: [...document.querySelectorAll('[data-for-mode]')],
+    adaptiveVoltageInput: byId('adaptive-voltage-input'),
+    adaptiveVoltageRange: byId('adaptive-voltage-range'),
+    minVoltageSelect: byId('min-voltage-select'),
+    historyFetched: byId('history-fetched'),
+    historyRefresh: byId('history-refresh'),
+    historyPeriod: byId('history-period'),
+    historySessions: byId('history-sessions'),
+    historyEnergy: byId('history-energy'),
+    historyWifi: byId('history-wifi'),
+    historyCloud: byId('history-cloud'),
+    historyPower: byId('history-power'),
+    historySessionList: byId('history-session-list'),
+    historySessionsEmpty: byId('history-sessions-empty'),
+    historyDays: byId('history-days'),
+    historyEventsEmpty: byId('history-events-empty'),
+    historyPager: byId('history-pager'),
+    historyNewer: byId('history-newer'),
+    historyOlder: byId('history-older'),
+    historyPage: byId('history-page'),
+    historyFilters: [...document.querySelectorAll('input[name="history-filter"]')],
+    chargesMeta: byId('charges-meta'),
+    chargeList: byId('charge-list'),
+    chargesEmpty: byId('charges-empty'),
+    chargeDialog: byId('charge-dialog'),
+    chargeTitle: byId('charge-title'),
+    chargeWindow: byId('charge-window'),
+    chargeChart: byId('charge-chart'),
+    chargeChartSvg: document.querySelector('#charge-chart svg'),
+    chargeChartHigh: byId('charge-chart-high'),
+    chargeChartLow: byId('charge-chart-low'),
+    chargeChartX: byId('charge-chart-x'),
+    chargeGroups: byId('charge-groups'),
+    chargeRates: byId('charge-rates'),
+    chargeNote: byId('charge-note'),
+    chargeSeries: [...document.querySelectorAll('input[name="charge-series"]')],
     clockDrift: byId('clock-drift'),
     clockDriftShort: byId('clock-drift-short'),
     chartTabs: [...document.querySelectorAll('[data-series]')],
+    chartSection: document.querySelector('.chart'),
+    chartReadout: byId('chart-readout'),
+    chartFrame: byId('chart-frame'),
     chartArea: byId('chart-area'),
-    chartLine: byId('chart-line'),
+    chartLines: byId('chart-lines'),
     chartAxis: byId('chart-axis'),
-    chartDot: byId('chart-dot'),
-    chartNow: byId('chart-now'),
-    chartUnit: byId('chart-unit'),
+    chartMarks: byId('chart-marks'),
+    chartCursor: byId('chart-cursor'),
+    chartTip: byId('chart-tip'),
     chartEmpty: byId('chart-empty'),
     sessionList: byId('session-list'),
     sessionsEmpty: byId('sessions-empty'),
@@ -134,9 +197,22 @@ const live = {
     sessionsLoadedAt: 0,
     sessionFlag: undefined,
     series: 'power',
+    inspectedAt: undefined,
     ticksFor: 0,
     timelineKey: '',
     history: loadHistory(),
+    chargerOrigin: '',
+    eventRows: null,
+    eventsLoadedAt: 0,
+    eventsError: null,
+    eventsLoading: false,
+    eventsTimer: 0,
+    eventFilter: EventFilters.Key,
+    eventPage: 0,
+    charges: null,
+    chargesError: null,
+    openCharge: null,
+    chargeSeries: 'current',
 }
 
 function niceStep(atLeast) {
@@ -157,39 +233,6 @@ function chartScale(values, { fromZero, minimumSpan }) {
         step = niceStep(step.value * 1.0001)
     }
     return { low: min, high: max + 1, digits: 1 }
-}
-
-class ServerError extends Error {
-    constructor(code, status, message) {
-        super(message)
-        this.code = code
-        this.status = status
-    }
-}
-
-function describeError(error) {
-    if (error.name === 'TimeoutError') return t('The local server did not answer in time.')
-    if (error instanceof TypeError) return t('Cannot reach the local dashboard server.')
-    if (error instanceof ServerError) {
-        if (Object.hasOwn(ServerErrors, error.code)) return t(ServerErrors[error.code])
-        return error.message || t('The local server answered HTTP {status}.', { status: error.status })
-    }
-    return error.message
-}
-
-async function getJson(path) {
-    const response = await fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(requestTimeoutMs) })
-    const body = await response.json().catch(() => null)
-    if (!response.ok) throw new ServerError(body?.error?.code, response.status, body?.error?.message)
-    return body
-}
-
-function element(tag, className, content) {
-    const node = document.createElement(tag)
-    if (className) node.className = className
-    if (Array.isArray(content)) node.append(...content)
-    else if (content !== undefined) node.textContent = content
-    return node
 }
 
 function svgElement(name, attributes, text) {
@@ -221,7 +264,7 @@ function record(raw, fetchedAt) {
     if (fetchedAt === live.lastFetchedAt) return
     live.lastFetchedAt = fetchedAt
     const now = Date.now()
-    live.history.push({ t: now, power: raw.powerMeas / 1000, current: raw.curMeas1, voltage: raw.voltMeas1 })
+    live.history.push(toSample(raw, now))
     const from = now - historyWindowMs
     while (live.history.length > 0 && live.history[0].t < from) live.history.shift()
     saveHistory()
@@ -242,19 +285,32 @@ function paintRanges() {
     }
 }
 
-function longestWordEms(text) {
-    const widths = text.split(/\s+/).map((word) => [...word].reduce((sum, letter) => sum + (cyrillicLetter.test(letter) ? cyrillicLetterEms : otherLetterEms), 0))
-    return Math.max(1, ...widths)
+function labelEms(node, text) {
+    const style = getComputedStyle(node)
+    measureContext.font = `${style.fontWeight} 100px ${style.fontFamily}`
+    const label = text.toLocaleUpperCase(locale())
+    return Math.max(1, measureContext.measureText(label).width / 100 + [...label].length * stateLetterSpacingEms)
+}
+
+function fitStateHeading() {
+    dom.stateHeading.style.setProperty('--state-ems', labelEms(dom.stateHeading, dom.stateHeading.textContent.trim()).toFixed(3))
 }
 
 function render(view) {
     document.body.dataset.tone = view.tone
     for (const node of dom.texts) node.textContent = view.text[node.dataset.text] ?? '—'
-    dom.stateHeading.style.setProperty('--state-ems', longestWordEms(view.text.stateLabel).toFixed(2))
+    fitStateHeading()
 
-    dom.currentRange.min = String(view.numbers.minA)
-    dom.currentRange.max = String(view.numbers.maxA)
-    for (const input of dom.controls) bindControl(input, view.controls[input.dataset.control])
+    for (const input of [dom.currentRange, ...dom.currentInputs]) {
+        input.min = String(view.numbers.minA)
+        input.max = String(view.numbers.maxA)
+    }
+    for (const input of dom.controls) {
+        if (editor.isTyping(input)) continue
+        const control = input.dataset.control
+        bindControl(input, editor.valueFor(control, view.controls[control]))
+    }
+    if (!editor.isTyping(dom.currentRange)) dom.currentRangeValue.textContent = dom.currentRange.value
     paintRanges()
 
     dom.plug.dataset.plugged = String(view.plugged)
@@ -263,9 +319,36 @@ function render(view) {
     for (const bars of dom.bars) bars.dataset.bars = String(view.signalBars)
     for (const rate of dom.rates) rate.dataset.active = String(Number(rate.dataset.rate) === view.activeRate)
     dom.clockWarning.hidden = !view.clockUnavailable
+    dom.firmwareWarning.hidden = !view.firmwareUnverified
+    dom.currentRange.disabled = view.externalLimit
+    dom.externalLimitNote.hidden = !view.externalLimit
+    dom.externalLimitNote.textContent = t('The cloud app is setting the current to {amps} A, and the charger ignores a change made here. Change it in the app.', {
+        amps: view.text.limit,
+    })
+    dom.firmwareCheck.dataset.tone = view.firmwareUnverified ? 'warn' : ''
 
+    renderAdaptive()
     renderGauge(view.numbers)
     renderTimeline(view.timeline)
+}
+
+function adaptiveModeShown() {
+    if (!dom.adaptiveSwitch.checked) return 'off'
+    return dom.adaptiveCard.querySelector('[data-control="adaptiveMode"]:checked')?.value || 'off'
+}
+
+function renderAdaptive() {
+    const mode = adaptiveModeShown()
+    dom.adaptiveCard.dataset.mode = mode
+    for (const block of dom.adaptiveBlocks) block.hidden = block.dataset.forMode !== mode
+    const chosenMinimum = Number(dom.minVoltageSelect.value)
+    const floor = adaptiveVoltageFloor(chosenMinimum > 0 ? chosenMinimum : live.raw?.minVoltage)
+    dom.adaptiveVoltageInput.min = String(floor)
+    dom.adaptiveVoltageInput.max = String(adaptiveVoltageCeiling)
+    dom.adaptiveVoltageRange.textContent = t('Lowers the current below this voltage. {min}–{max} V, at least 10 V above the minimum voltage.', {
+        min: floor,
+        max: adaptiveVoltageCeiling,
+    })
 }
 
 function renderClockDrift(raw, view) {
@@ -363,40 +446,119 @@ function chartSegments(samples) {
     return segments
 }
 
+function chartSamples(series, from) {
+    return live.history.filter((sample) => sample.t >= from && series.lines.some((line) => Number.isFinite(line.read(sample))))
+}
+
+function readingText(series, line, sample) {
+    const value = sample === undefined ? undefined : line.read(sample)
+    return Number.isFinite(value) ? formatNumber(value, series.digits) : '—'
+}
+
+function lineKey(series, line, className) {
+    return series.lines.length > 1 ? [element('i', 'chart-swatch'), element('span', className, t(line.label))] : []
+}
+
+function chartReading(series, line, index, sample) {
+    const reading = element('span', 'chart-reading', [...lineKey(series, line, 'chart-reading-label'), element('span', 'chart-value', readingText(series, line, sample)), element('small', undefined, t(series.unit))])
+    reading.dataset.line = String(index)
+    return reading
+}
+
+function formatSampleTime(time) {
+    const key = dateLocale()
+    if (!sampleTimeFormats.has(key)) {
+        sampleTimeFormats.set(key, new Intl.DateTimeFormat(key, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }))
+    }
+    return sampleTimeFormats.get(key).format(time)
+}
+
+function chartTipRow(series, line, index, sample) {
+    const text = readingText(series, line, sample)
+    const row = element('span', 'chart-tip-row', [...lineKey(series, line, 'chart-tip-label'), element('b', undefined, text === '—' ? text : `${text} ${t(series.unit)}`)])
+    row.dataset.line = String(index)
+    return row
+}
+
+function renderChartTip(series, sample, share) {
+    const time = element('time', undefined, formatSampleTime(sample.t))
+    time.dateTime = new Date(sample.t).toISOString()
+    dom.chartTip.replaceChildren(time, ...series.lines.map((line, index) => chartTipRow(series, line, index, sample)))
+    dom.chartTip.dataset.side = share > chartTipFlipAt ? 'left' : 'right'
+    dom.chartTip.style.left = `${share * 100}%`
+    dom.chartTip.hidden = false
+    dom.chartCursor.style.left = `${share * 100}%`
+    dom.chartCursor.hidden = false
+}
+
+function linePath(samples, read, point) {
+    return chartSegments(samples.filter((sample) => Number.isFinite(read(sample))))
+        .map((segment) => `M${segment.map((sample) => point(sample.t, read(sample))).join('L')}`)
+        .join('')
+}
+
+function chartMark(left, top, index) {
+    const mark = element('span', 'chart-dot')
+    mark.dataset.line = String(index)
+    mark.style.left = `${left * 100}%`
+    mark.style.top = `${top * 100}%`
+    return mark
+}
+
+function clearChart() {
+    dom.chartArea.setAttribute('d', '')
+    dom.chartLines.replaceChildren()
+    dom.chartAxis.replaceChildren()
+    dom.chartMarks.replaceChildren()
+    dom.chartCursor.hidden = true
+    dom.chartTip.hidden = true
+}
+
 function renderChart() {
     const series = ChartSeries[live.series]
-    const now = Date.now()
-    const from = now - historyWindowMs
-    const samples = live.history.filter((sample) => sample.t >= from && Number.isFinite(series.read(sample)))
+    const from = Date.now() - historyWindowMs
+    const samples = chartSamples(series, from)
     const latest = samples.at(-1)
 
-    dom.chartUnit.textContent = t(series.unit)
-    dom.chartNow.textContent = latest ? formatNumber(series.read(latest), series.digits) : '—'
+    dom.chartSection.dataset.series = live.series
+    dom.chartReadout.replaceChildren(...series.lines.map((line, index) => chartReading(series, line, index, latest)))
     dom.chartEmpty.hidden = samples.length >= 2
 
     if (samples.length < 2) {
-        dom.chartArea.setAttribute('d', '')
-        dom.chartLine.setAttribute('d', '')
-        dom.chartAxis.replaceChildren()
-        dom.chartDot.hidden = true
+        clearChart()
         return
     }
 
-    const { low, high, digits } = chartScale(samples.map(series.read), series)
+    if (live.inspectedAt !== undefined && live.inspectedAt < from) live.inspectedAt = undefined
+    const inspected = live.inspectedAt === undefined ? undefined : nearestSample(samples, live.inspectedAt)
+    const focus = inspected ?? latest
+
+    const values = samples.flatMap((sample) => series.lines.map((line) => line.read(sample)).filter(Number.isFinite))
+    const { low, high, digits } = chartScale(values, series)
     const span = high - low
-    const x = (t) => ((t - from) / historyWindowMs) * chartWidth
-    const y = (value) => chartHeight - ((value - low) / span) * chartHeight
-    const point = (sample) => `${x(sample.t).toFixed(1)} ${y(series.read(sample)).toFixed(1)}`
+    const share = (time) => (time - from) / historyWindowMs
+    const height = (value) => 1 - (value - low) / span
+    const point = (time, value) => `${(share(time) * chartWidth).toFixed(1)} ${(height(value) * chartHeight).toFixed(1)}`
 
-    const segments = chartSegments(samples)
-    const line = segments.map((segment) => `M${segment.map(point).join('L')}`).join('')
-    const area = segments
-        .filter((segment) => segment.length > 1)
-        .map((segment) => `M${x(segment[0].t).toFixed(1)} ${chartHeight}L${segment.map(point).join('L')}L${x(segment.at(-1).t).toFixed(1)} ${chartHeight}Z`)
-        .join('')
+    dom.chartLines.replaceChildren(
+        ...series.lines.map((line, index) => svgElement('path', { class: 'chart-line', 'data-line': index, d: linePath(samples, line.read, point) })),
+    )
 
-    dom.chartLine.setAttribute('d', line)
+    const [single] = series.lines
+    const area =
+        series.lines.length === 1
+            ? chartSegments(samples)
+                  .filter((segment) => segment.length > 1)
+                  .map((segment) => {
+                      const base = chartHeight.toFixed(1)
+                      const left = (share(segment[0].t) * chartWidth).toFixed(1)
+                      const right = (share(segment.at(-1).t) * chartWidth).toFixed(1)
+                      return `M${left} ${base}L${segment.map((sample) => point(sample.t, single.read(sample))).join('L')}L${right} ${base}Z`
+                  })
+                  .join('')
+            : ''
     dom.chartArea.setAttribute('d', area)
+
     dom.chartAxis.replaceChildren(
         ...Array.from({ length: chartGridSteps + 1 }, (_, step) => {
             const label = element('span', undefined, formatNumber(low + (span * step) / chartGridSteps, digits))
@@ -405,9 +567,44 @@ function renderChart() {
         }),
     )
 
-    dom.chartDot.hidden = false
-    dom.chartDot.style.left = `${(x(latest.t) / chartWidth) * 100}%`
-    dom.chartDot.style.top = `${(y(series.read(latest)) / chartHeight) * 100}%`
+    dom.chartMarks.replaceChildren(
+        ...series.lines.flatMap((line, index) => {
+            const value = line.read(focus)
+            return Number.isFinite(value) ? [chartMark(share(focus.t), height(value), index)] : []
+        }),
+    )
+
+    if (inspected === undefined) {
+        dom.chartCursor.hidden = true
+        dom.chartTip.hidden = true
+    } else {
+        renderChartTip(series, inspected, share(inspected.t))
+    }
+}
+
+function inspectChartAt(clientX) {
+    const bounds = dom.chartFrame.getBoundingClientRect()
+    if (bounds.width === 0) return
+    const share = Math.min(Math.max((clientX - bounds.left) / bounds.width, 0), 1)
+    const from = Date.now() - historyWindowMs
+    const sample = nearestSample(chartSamples(ChartSeries[live.series], from), from + share * historyWindowMs)
+    if (sample === undefined || sample.t === live.inspectedAt) return
+    live.inspectedAt = sample.t
+    renderChart()
+}
+
+function stepInspection(step) {
+    const samples = chartSamples(ChartSeries[live.series], Date.now() - historyWindowMs)
+    if (samples.length === 0) return
+    const current = live.inspectedAt === undefined ? samples.length : samples.indexOf(nearestSample(samples, live.inspectedAt))
+    live.inspectedAt = samples[Math.min(Math.max(current + step, 0), samples.length - 1)].t
+    renderChart()
+}
+
+function stopInspecting() {
+    if (live.inspectedAt === undefined) return
+    live.inspectedAt = undefined
+    renderChart()
 }
 
 function sessionRow(session) {
@@ -453,6 +650,202 @@ async function refreshSessions() {
         live.sessionsError = error
     }
     renderSessionLog()
+}
+
+function historySessionRow(session) {
+    const when = element('div', 'history-session-when', [
+        element('span', 'session-date', session.day),
+        element('span', 'session-time', `${session.start} → ${session.open ? '…' : session.end}`),
+    ])
+    const measured = session.energyKwh !== null
+    const energy = element('div', 'history-session-energy', measured ? [session.energy, element('small', undefined, t('kWh'))] : [])
+    const facts = element('p', 'history-session-facts', [
+        element('span', undefined, session.duration),
+        ...(measured
+            ? [element('span', undefined, t('peak {value}', { value: session.peakPower })), element('span', undefined, t('lowest {value}', { value: session.lowestVoltage }))]
+            : [element('span', undefined, t('No meter reading logged'))]),
+    ])
+    const how = element('p', 'history-session-how', [session.startedBy, session.endedBy, session.lastReading].filter(Boolean).join(' · '))
+    const row = element('li', 'history-session', [when, energy, facts, how])
+    row.dataset.open = String(session.open)
+    return row
+}
+
+function historyEventRow(item) {
+    const time = element('span', 'history-event-time', item.until ? `${item.time}–${item.until}` : item.time)
+    if (!item.timeKnown) time.title = t('Logged before the charger knew the time')
+    const text = element('span', 'history-event-text', [element('span', 'history-event-label', item.label)])
+    if (item.count > 1) text.append(element('span', 'history-event-count', `×${item.count}`))
+    if (item.detail) text.append(element('span', 'history-event-detail', item.detail))
+    const row = element('li', 'history-event', [time, text])
+    row.dataset.tone = item.tone
+    return row
+}
+
+function historyDay(day) {
+    const heading = element('h3', 'history-day-label', [day.label, element('small', undefined, tc(day.events, { one: '{count} event', other: '{count} events' }))])
+    return element('section', 'history-day', [heading, element('ol', 'history-event-list', day.items.map(historyEventRow))])
+}
+
+function renderHistory() {
+    dom.historyRefresh.disabled = live.eventsLoading
+    dom.historyRefresh.setAttribute('aria-busy', String(live.eventsLoading))
+    for (const input of dom.historyFilters) input.checked = input.value === live.eventFilter
+
+    if (!live.eventRows) {
+        dom.historyPeriod.textContent = live.eventsError
+            ? t('Could not read the event log. {reason}', { reason: describeError(live.eventsError) })
+            : t("Reading the charger's event log…")
+        dom.historyFetched.textContent = ''
+        return
+    }
+
+    const log = toEventLog(live.eventRows, { filter: live.eventFilter, page: live.eventPage })
+    live.eventPage = log.page.index
+    const { summary } = log
+    dom.historyPeriod.textContent = summary.period
+        ? t('{period} · {entries}', { period: summary.period, entries: tc(summary.entries, { one: '{count} entry', other: '{count} entries' }) })
+        : t('The event log is empty.')
+    dom.historyFetched.textContent = live.eventsError
+        ? t('Could not refresh. {reason}', { reason: describeError(live.eventsError) })
+        : t('Read at {time}', { time: new Date(live.eventsLoadedAt).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' }) })
+    dom.historySessions.textContent = String(summary.sessions)
+    dom.historyEnergy.textContent = summary.energy
+    dom.historyWifi.textContent = String(summary.wifiOutages)
+    dom.historyCloud.textContent = String(summary.cloudDrops)
+    dom.historyPower.textContent = String(summary.powerOns)
+
+    dom.historySessionList.replaceChildren(...log.sessions.map(historySessionRow))
+    dom.historySessionsEmpty.hidden = log.sessions.length > 0
+
+    dom.historyDays.replaceChildren(...log.days.map(historyDay))
+    dom.historyEventsEmpty.hidden = log.page.total > 0
+    dom.historyPager.hidden = log.page.count <= 1
+    dom.historyNewer.disabled = log.page.index === 0
+    dom.historyOlder.disabled = log.page.index === log.page.count - 1
+    dom.historyPage.textContent = t('{from}–{to} of {total}', { from: log.page.from, to: log.page.to, total: log.page.total })
+}
+
+function chargeRow(charge) {
+    const row = toChargeRow(charge)
+    const when = element('span', 'charge-when', [element('span', 'session-date', row.day), element('span', 'session-time', row.window)])
+    const energy = element('span', 'charge-energy', [row.energy, element('small', undefined, t('kWh'))])
+    const button = element('button', 'charge-row', [
+        when,
+        energy,
+        element('span', 'charge-duration', row.duration),
+        element('span', 'charge-cost', row.cost),
+        element('span', 'charge-open', '›'),
+    ])
+    button.type = 'button'
+    button.dataset.charge = row.id
+    button.dataset.active = String(row.active)
+    return element('li', undefined, [button])
+}
+
+function renderCharges() {
+    if (live.chargesError) {
+        dom.chargesMeta.textContent = describeError(live.chargesError)
+        return
+    }
+    if (!live.charges) return
+    dom.chargesMeta.textContent = tc(live.charges.length, { one: '{count} charge', other: '{count} charges' })
+    dom.chargeList.replaceChildren(...live.charges.map(chargeRow))
+    dom.chargesEmpty.hidden = live.charges.length > 0
+}
+
+function svgPath(commands, index) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    path.setAttribute('d', commands)
+    path.setAttribute('class', 'chart-line')
+    path.dataset.line = String(index)
+    return path
+}
+
+function renderChargeChart() {
+    const chart = chargeChart(live.openCharge.chart, live.chargeSeries)
+    dom.chargeChart.dataset.series = live.chargeSeries
+    dom.chargeChartSvg.replaceChildren(...chart.lines.map(svgPath))
+    dom.chargeChartHigh.textContent = chart.high
+    dom.chargeChartLow.textContent = chart.low
+    dom.chargeChartX.replaceChildren(...chart.times.map((time) => element('span', undefined, time)))
+    for (const input of dom.chargeSeries) input.checked = input.value === live.chargeSeries
+}
+
+function chargeFact(fact) {
+    return element('div', 'charge-fact', [element('dt', undefined, fact.label), element('dd', undefined, [fact.value, element('small', undefined, fact.unit)])])
+}
+
+function renderChargeDetail() {
+    if (!live.openCharge) return
+    const detail = toChargeDetail(live.openCharge)
+    dom.chargeTitle.textContent = detail.title
+    dom.chargeWindow.textContent = detail.window
+    dom.chargeGroups.replaceChildren(...detail.groups.map((group) => element('dl', 'charge-facts', group.map(chargeFact))))
+    dom.chargeRates.replaceChildren(
+        element('h3', 'eyebrow', t('Cost by rate')),
+        ...detail.rates.map((rate) =>
+            element('div', 'charge-rate', [element('span', 'charge-rate-label', rate.label), element('span', undefined, rate.energy), element('b', undefined, rate.cost)]),
+        ),
+    )
+    dom.chargeRates.hidden = detail.rates.length === 0
+    dom.chargeNote.textContent = detail.note
+    dom.chargeNote.hidden = !detail.note
+    renderChargeChart()
+}
+
+async function loadCharge(id) {
+    const { data } = await getJson(`/api/charge?id=${encodeURIComponent(id)}`)
+    live.openCharge = data
+    renderChargeDetail()
+}
+
+async function openCharge(id) {
+    try {
+        await loadCharge(id)
+        if (!dom.chargeDialog.open) dom.chargeDialog.showModal()
+    } catch (error) {
+        live.chargesError = error
+        renderCharges()
+    }
+}
+
+async function refreshCharges() {
+    try {
+        const { data } = await getJson('/api/charges')
+        live.charges = data
+        live.chargesError = null
+        if (dom.chargeDialog.open && live.openCharge?.active) await loadCharge(live.openCharge.id)
+    } catch (error) {
+        live.chargesError = error
+    }
+    renderCharges()
+}
+
+function scheduleEvents() {
+    clearTimeout(live.eventsTimer)
+    if (currentTab() !== 'history' || document.hidden) return
+    live.eventsTimer = setTimeout(refreshEvents, Math.max(0, live.eventsLoadedAt + eventsRefreshMs - Date.now()))
+}
+
+async function refreshEvents() {
+    clearTimeout(live.eventsTimer)
+    if (live.eventsLoading) return
+    live.eventsLoading = true
+    renderHistory()
+    refreshCharges()
+    try {
+        const { data } = await getJson('/api/events', { timeoutMs: eventsTimeoutMs })
+        live.eventRows = data
+        live.eventsError = null
+    } catch (error) {
+        live.eventsError = error
+    } finally {
+        live.eventsLoading = false
+        live.eventsLoadedAt = Date.now()
+    }
+    renderHistory()
+    scheduleEvents()
 }
 
 function maybeRefreshSessions(raw) {
@@ -503,8 +896,10 @@ function renderNetwork(view) {
 }
 
 function renderNetworkSettings() {
-    if (live.network) renderNetwork(toNetworkView(live.network))
-    else if (live.networkError) {
+    if (live.network) {
+        renderNetwork(toNetworkView(live.network))
+        editor.afterNetworkRender()
+    } else if (live.networkError) {
         dom.networkStatus.hidden = false
         dom.networkStatus.textContent = t('Could not load network settings. {reason}', { reason: describeError(live.networkError) })
     }
@@ -518,7 +913,7 @@ async function refreshNetwork() {
     } catch (error) {
         live.networkError = error
     }
-    renderNetworkSettings()
+    if (!editor.networkBusy()) renderNetworkSettings()
 }
 
 function currentTab() {
@@ -537,6 +932,7 @@ function showTab() {
     dom.pageTitle.textContent = title
     dom.pageSub.textContent = t(Tabs[key].sub)
     document.title = `${title} · Grizzl-E`
+    scheduleEvents()
 }
 
 function store(key, value) {
@@ -591,7 +987,11 @@ function switchLocale(next) {
     renderChart()
     renderConnection()
     renderSessionLog()
-    renderNetworkSettings()
+    renderHistory()
+    renderCharges()
+    renderChargeDetail()
+    if (!editor.networkBusy()) renderNetworkSettings()
+    editor.refreshTexts()
 }
 
 function formatAge(milliseconds) {
@@ -633,8 +1033,12 @@ async function poll() {
     if (live.polling) return
     live.polling = true
     try {
-        const { fetchedAt, data } = await getJson('/api/status')
+        const { fetchedAt, data, charger } = await getJson('/api/status')
         live.raw = data
+        if (charger && charger !== live.chargerOrigin) {
+            live.chargerOrigin = charger
+            dom.firmwareUpdate.href = new URL('/autoupdate', charger).href
+        }
         live.lastOkAt = Date.now()
         live.lastError = null
         const view = toView(data)
@@ -652,6 +1056,29 @@ async function poll() {
     if (!document.hidden) live.pollTimer = setTimeout(poll, pollIntervalMs)
 }
 
+for (const range of dom.ranges) {
+    range.addEventListener('input', () => {
+        if (range === dom.currentRange) dom.currentRangeValue.textContent = range.value
+        paintRanges()
+    })
+}
+
+dom.chartFrame.addEventListener('pointerdown', (event) => inspectChartAt(event.clientX))
+dom.chartFrame.addEventListener('pointermove', (event) => inspectChartAt(event.clientX))
+dom.chartFrame.addEventListener('pointerleave', (event) => {
+    if (event.pointerType === 'mouse') stopInspecting()
+})
+dom.chartFrame.addEventListener('blur', stopInspecting)
+dom.chartFrame.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') stopInspecting()
+    else if (Object.hasOwn(ChartKeySteps, event.key)) stepInspection(ChartKeySteps[event.key])
+    else return
+    event.preventDefault()
+})
+document.addEventListener('pointerdown', (event) => {
+    if (!dom.chartFrame.contains(event.target)) stopInspecting()
+})
+
 for (const tab of dom.chartTabs) {
     tab.addEventListener('click', () => {
         live.series = tab.dataset.series
@@ -661,16 +1088,62 @@ for (const tab of dom.chartTabs) {
 }
 
 document.addEventListener('visibilitychange', () => {
-    if (document.hidden) clearTimeout(live.pollTimer)
-    else poll()
+    if (document.hidden) {
+        clearTimeout(live.pollTimer)
+        clearTimeout(live.eventsTimer)
+    } else {
+        poll()
+        scheduleEvents()
+    }
 })
+
+dom.adaptiveCard.addEventListener('change', renderAdaptive)
+dom.minVoltageSelect.addEventListener('change', renderAdaptive)
+dom.historyRefresh.addEventListener('click', refreshEvents)
+function turnEventPage(step) {
+    live.eventPage += step
+    renderHistory()
+    dom.historyDays.closest('section').scrollIntoView({ block: 'start', behavior: 'smooth' })
+}
+
+dom.chargeList.addEventListener('click', (event) => {
+    const row = event.target instanceof Element ? event.target.closest('[data-charge]') : null
+    if (row) openCharge(row.dataset.charge)
+})
+for (const input of dom.chargeSeries) {
+    input.addEventListener('change', () => {
+        live.chargeSeries = input.value
+        renderChargeChart()
+    })
+}
+dom.chargeDialog.addEventListener('close', () => {
+    live.openCharge = null
+})
+
+dom.historyNewer.addEventListener('click', () => turnEventPage(-1))
+dom.historyOlder.addEventListener('click', () => turnEventPage(1))
+for (const input of dom.historyFilters) {
+    input.addEventListener('change', () => {
+        live.eventFilter = input.value
+        live.eventPage = 0
+        renderHistory()
+    })
+}
 
 dom.languageToggle.addEventListener('click', () => switchLocale(locale() === Locales.En ? Locales.Uk : Locales.En))
 dom.themeToggle.addEventListener('click', () => setTheme(themeCycle[(themeCycle.indexOf(currentTheme()) + 1) % themeCycle.length]))
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderPreferences)
 
+const editor = createEditor({
+    refreshStatus: poll,
+    refreshNetwork,
+    renderNetwork: renderNetworkSettings,
+    networkSettings: () => live.network,
+})
+
 showTab()
 renderPreferences()
+editor.start()
 window.addEventListener('hashchange', () => {
     showTab()
     window.scrollTo({ top: 0 })
@@ -678,5 +1151,6 @@ window.addEventListener('hashchange', () => {
 renderChart()
 poll()
 refreshNetwork()
+document.fonts.ready.then(fitStateHeading)
 setInterval(renderConnection, 1000)
 setInterval(refreshNetwork, networkRefreshMs)

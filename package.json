@@ -2,7 +2,7 @@
     "name": "grizzl-e-dashboard",
     "version": "0.1.0",
     "private": true,
-    "description": "A local dashboard for a Grizzl-E (EVEUS) charger, read from its own web API",
+    "description": "A local dashboard for a Grizzl-E (EVEUS) charger, read and changed through its own web API",
     "type": "module",
     "engines": {
         "node": ">=22"
