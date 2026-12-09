@@ -3,10 +3,17 @@ import { formatDayKey, formatSpan } from './events.js'
 import { currency, formatNumber, RateNames } from './model.js'
 
 export const ChargeSeries = Object.freeze({
-    current: { unit: 'A', digits: 1, reads: [(point) => point.a] },
-    power: { unit: 'kW', digits: 1, reads: [(point) => point.kw] },
-    voltage: { unit: 'V', digits: 0, reads: [(point) => point.v] },
-    temperature: { unit: '°C', digits: 0, reads: [(point) => point.relay, (point) => point.plug] },
+    current: { unit: 'A', digits: 1, lines: [{ read: (point) => point.a }] },
+    power: { unit: 'kW', digits: 2, lines: [{ read: (point) => point.kw }] },
+    voltage: { unit: 'V', digits: 0, lines: [{ read: (point) => point.v }] },
+    temperature: {
+        unit: '°C',
+        digits: 0,
+        lines: [
+            { label: 'Relay', read: (point) => point.relay },
+            { label: 'Plug', read: (point) => point.plug },
+        ],
+    },
 })
 
 const chartWidth = 600
@@ -74,7 +81,7 @@ export function toChargeDetail(charge, now = Date.now()) {
             ],
             [
                 { label: t('Started'), value: clockOf(charge.startedAt), unit: '' },
-                { label: t('Ended'), value: charge.active ? t('Still charging') : clockOf(charge.endedAt), unit: '' },
+                { label: t('Ended'), value: charge.active ? t('Ongoing') : clockOf(charge.endedAt), unit: '' },
                 { label: t('Plugged in for'), value: formatSpan(charge.sessionSeconds * 1000), unit: '' },
                 { label: t('Charging for'), value: formatSpan(charge.chargingSeconds * 1000), unit: '' },
             ],
@@ -92,20 +99,22 @@ export function toChargeDetail(charge, now = Date.now()) {
 
 export function chargeChart(points, seriesKey) {
     const series = ChargeSeries[seriesKey] ?? ChargeSeries.current
-    const values = points.flatMap((point) => series.reads.map((read) => read(point))).filter(isNumber)
-    if (points.length < 2 || values.length === 0) return { lines: [], low: '', high: '', times: [] }
+    const values = points.flatMap((point) => series.lines.map((line) => line.read(point))).filter(isNumber)
+    if (points.length < 2 || values.length === 0) return { series, lines: [], low: '', high: '', times: [], readings: [] }
     const low = Math.min(...values)
     const high = Math.max(...values)
     const span = high - low || 1
     const first = points[0].t
     const last = points.at(-1).t
-    const x = (time) => (((time - first) / (last - first || 1)) * chartWidth).toFixed(1)
-    const y = (value) => (chartHeight - ((value - low) / span) * chartHeight).toFixed(1)
-    const lines = series.reads.map((read) => {
+    const share = (time) => (time - first) / (last - first || 1)
+    const height = (value) => 1 - (value - low) / span
+    const x = (time) => (share(time) * chartWidth).toFixed(1)
+    const y = (value) => (height(value) * chartHeight).toFixed(1)
+    const lines = series.lines.map((line) => {
         const commands = []
         let drawing = false
         for (const point of points) {
-            const value = read(point)
+            const value = line.read(point)
             if (!isNumber(value)) {
                 drawing = false
                 continue
@@ -115,10 +124,20 @@ export function chargeChart(points, seriesKey) {
         }
         return commands.join(' ')
     })
+    const readings = points
+        .map((point) => ({
+            t: point.t,
+            point,
+            left: share(point.t),
+            tops: series.lines.map((line) => (isNumber(line.read(point)) ? height(line.read(point)) : null)),
+        }))
+        .filter((reading) => reading.tops.some((top) => top !== null))
     return {
-        lines: lines.filter(Boolean),
+        series,
+        lines,
         low: `${formatNumber(low, series.digits)} ${t(series.unit)}`,
         high: `${formatNumber(high, series.digits)} ${t(series.unit)}`,
         times: [first, first + (last - first) / 2, last].map(clockOf),
+        readings,
     }
 }

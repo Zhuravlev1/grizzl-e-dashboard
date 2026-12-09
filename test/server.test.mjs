@@ -27,7 +27,7 @@ async function startDashboard() {
             HOST: '127.0.0.1',
             PORT: '0',
             ENV_FILE: envFile,
-            DATA_DIR: join(workDir, 'charges'),
+            DB_FILE: join(workDir, 'charges.db'),
             RECORD_INTERVAL_MS: '100',
             LOGIN_CHECK_TIMEOUT_MS: '1500',
         },
@@ -45,22 +45,15 @@ async function startDashboard() {
     return { child, url }
 }
 
-function call(path, { method = 'GET', body, cookie, headers = {} } = {}) {
+function call(path, { method = 'GET', body, headers = {} } = {}) {
     return fetch(`${baseUrl}${path}`, {
         method,
         headers: {
             ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-            ...(cookie ? { cookie } : {}),
             ...headers,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
     })
-}
-
-async function unlock(password = login.password) {
-    const response = await call('/api/edit', { method: 'POST', body: { password } })
-    const cookie = response.headers.get('set-cookie')?.split(';')[0]
-    return { response, cookie }
 }
 
 function lastWrites(count) {
@@ -111,31 +104,16 @@ describe('reading', () => {
     })
 })
 
-describe('unlocking', () => {
-    it('refuses changes until this device is unlocked', async () => {
+describe('changes', () => {
+    it('sends a change straight to the charger, with no unlock', async () => {
         const response = await call('/api/settings', { method: 'POST', body: { name: 'currentSet', value: 16 } })
-        assert.equal(response.status, 401)
-        assert.equal((await response.json()).error.code, 'locked')
-        assert.equal(fake.state.writes.length, 0)
-    })
-
-    it('refuses the wrong password and sets no cookie', async () => {
-        const { response, cookie } = await unlock('guess')
-        assert.equal(response.status, 403)
-        assert.equal(cookie, undefined)
-    })
-
-    it('unlocks with the charger page password and remembers the device', async () => {
-        const { response, cookie } = await unlock()
         assert.equal(response.status, 200)
-        assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/)
-        assert.deepEqual(await (await call('/api/edit', { cookie })).json(), { unlocked: true })
+        assert.equal(fake.state.writes.length, 1)
     })
 
-    it('locks the device again', async () => {
-        const { cookie } = await unlock()
-        const response = await call('/api/edit', { method: 'DELETE', cookie })
-        assert.match(response.headers.get('set-cookie'), /Max-Age=0/)
+    it('has no unlock endpoint any more', async () => {
+        const response = await call('/api/edit', { method: 'POST', body: { password: login.password } })
+        assert.equal(response.status, 404)
     })
 
     for (const { case: name, headers, status } of [
@@ -143,8 +121,7 @@ describe('unlocking', () => {
         { case: 'is not JSON', headers: { 'content-type': 'application/x-www-form-urlencoded' }, status: 415 },
     ]) {
         it(`refuses a change that ${name}`, async () => {
-            const { cookie } = await unlock()
-            const response = await call('/api/settings', { method: 'POST', body: { name: 'currentSet', value: 16 }, cookie, headers })
+            const response = await call('/api/settings', { method: 'POST', body: { name: 'currentSet', value: 16 }, headers })
             assert.equal(response.status, status)
             assert.equal(fake.state.writes.length, 0)
         })
@@ -152,10 +129,6 @@ describe('unlocking', () => {
 })
 
 describe('settings', () => {
-    let cookie
-    before(async () => {
-        ;({ cookie } = await unlock())
-    })
 
     for (const { case: name, setting, value, path, sent } of [
         { case: 'the current limit in amps', setting: 'currentSet', value: 16, path: '/pageEvent', sent: 'currentSet=16' },
@@ -167,7 +140,7 @@ describe('settings', () => {
         { case: 'the cloud switch', setting: 'cloudEnabled', value: false, path: '/ocppEvent', sent: 'ocppEnabled=0' },
     ]) {
         it(`sends ${name} the way the charger page does`, async () => {
-            const response = await call('/api/settings', { method: 'POST', body: { name: setting, value }, cookie })
+            const response = await call('/api/settings', { method: 'POST', body: { name: setting, value } })
             assert.equal(response.status, 200)
             const [write] = lastWrites(1)
             assert.equal(write.path, path)
@@ -179,7 +152,7 @@ describe('settings', () => {
 
     it('shows the new value on the next read instead of a cached one', async () => {
         await call('/api/status')
-        await call('/api/settings', { method: 'POST', body: { name: 'currentSet', value: 20 }, cookie })
+        await call('/api/settings', { method: 'POST', body: { name: 'currentSet', value: 20 } })
         const { data } = await (await call('/api/status')).json()
         assert.equal(data.currentSet, 20)
     })
@@ -191,7 +164,7 @@ describe('settings', () => {
         { case: 'a setting the charger does not have', setting: 'wifiPassword', value: 'x' },
     ]) {
         it(`refuses ${name} without writing`, async () => {
-            const response = await call('/api/settings', { method: 'POST', body: { name: setting, value }, cookie })
+            const response = await call('/api/settings', { method: 'POST', body: { name: setting, value } })
             assert.equal(response.status, 400)
             assert.equal((await response.json()).error.code, 'invalid_value')
             assert.equal(fake.state.writes.length, 0)
@@ -200,14 +173,10 @@ describe('settings', () => {
 })
 
 describe('what the charger answers', () => {
-    let cookie
-    before(async () => {
-        ;({ cookie } = await unlock())
-    })
 
     it('reports a setting the charger refused instead of calling it saved', async () => {
         fake.state.refuseNext = 'ILLEGAL_CMD'
-        const response = await call('/api/settings', { method: 'POST', body: { name: 'currentSet', value: 12 }, cookie })
+        const response = await call('/api/settings', { method: 'POST', body: { name: 'currentSet', value: 12 } })
         assert.equal(response.status, 422)
         assert.deepEqual((await response.json()).error, { code: 'charger_refused', message: 'ILLEGAL_CMD' })
     })
@@ -223,7 +192,7 @@ describe('what the charger answers', () => {
             ],
             addressing: { netmask: '', dns1: '', dns2: '' },
         }
-        const response = await call('/api/network/station', { method: 'POST', body: change, cookie })
+        const response = await call('/api/network/station', { method: 'POST', body: change })
         assert.equal(response.status, 422)
         assert.equal((await response.json()).error.message, 'content too long')
     })
@@ -232,13 +201,13 @@ describe('what the charger answers', () => {
         fake.state.delayMs = 40
         fake.state.maxInFlight = 0
         try {
-            await call('/api/settings', { method: 'POST', body: { name: 'oneCharge', value: false }, cookie })
+            await call('/api/settings', { method: 'POST', body: { name: 'oneCharge', value: false } })
             await Promise.all([
                 call('/api/status'),
                 call('/api/sessions'),
                 call('/api/network'),
                 call('/api/events'),
-                call('/api/settings', { method: 'POST', body: { name: 'oneCharge', value: true }, cookie }),
+                call('/api/settings', { method: 'POST', body: { name: 'oneCharge', value: true } }),
             ])
         } finally {
             fake.state.delayMs = 0
@@ -255,16 +224,14 @@ describe('what the charger answers', () => {
         it(`${status === 200 ? 'takes' : 'refuses'} an undervoltage threshold ${name}`, async () => {
             fake.state.main.minVoltage = minVoltage
             await statusShows('minVoltage', minVoltage)
-            const response = await call('/api/settings', { method: 'POST', body: { name: 'adaptiveVoltage', value }, cookie })
+            const response = await call('/api/settings', { method: 'POST', body: { name: 'adaptiveVoltage', value } })
             assert.equal(response.status, status)
         })
     }
 })
 
 describe('while the cloud sets the current', () => {
-    let cookie
     before(async () => {
-        ;({ cookie } = await unlock())
         Object.assign(fake.state.main, { state: 2, subState: 9 })
         await statusShows('subState', 9)
     })
@@ -274,14 +241,14 @@ describe('while the cloud sets the current', () => {
     })
 
     it('refuses a current change the charger would ignore, without writing', async () => {
-        const response = await call('/api/settings', { method: 'POST', body: { name: 'currentSet', value: 16 }, cookie })
+        const response = await call('/api/settings', { method: 'POST', body: { name: 'currentSet', value: 16 } })
         assert.equal(response.status, 409)
         assert.equal((await response.json()).error.code, 'external_limit')
         assert.equal(fake.state.writes.length, 0)
     })
 
     it('still takes other settings', async () => {
-        const response = await call('/api/settings', { method: 'POST', body: { name: 'oneCharge', value: false }, cookie })
+        const response = await call('/api/settings', { method: 'POST', body: { name: 'oneCharge', value: false } })
         assert.equal(response.status, 200)
     })
 })
@@ -345,13 +312,9 @@ describe('event log', () => {
 })
 
 describe('actions', () => {
-    let cookie
-    before(async () => {
-        ;({ cookie } = await unlock())
-    })
 
     it('resets a counter with the same request the charger page sends', async () => {
-        await call('/api/actions', { method: 'POST', body: { name: 'resetCounterA' }, cookie })
+        await call('/api/actions', { method: 'POST', body: { name: 'resetCounterA' } })
         assert.deepEqual(
             lastWrites(1).map((write) => write.body),
             ['rstEM1=undefined'],
@@ -360,7 +323,7 @@ describe('actions', () => {
     })
 
     it('sets the time zone before the clock', async () => {
-        await call('/api/actions', { method: 'POST', body: { name: 'syncClock', value: { time: 1_800_000_000, zone: 2 } }, cookie })
+        await call('/api/actions', { method: 'POST', body: { name: 'syncClock', value: { time: 1_800_000_000, zone: 2 } } })
         assert.deepEqual(
             lastWrites(2).map((write) => write.body),
             ['timeZone=2', 'systemTime=1800000000'],
@@ -369,10 +332,6 @@ describe('actions', () => {
 })
 
 describe('network', () => {
-    let cookie
-    before(async () => {
-        ;({ cookie } = await unlock())
-    })
 
     function stationChange(overrides = {}) {
         return {
@@ -388,7 +347,7 @@ describe('network', () => {
     }
 
     it('saves Wi-Fi with every saved password kept and the new one added', async () => {
-        const response = await call('/api/network/station', { method: 'POST', body: stationChange(), cookie })
+        const response = await call('/api/network/station', { method: 'POST', body: stationChange() })
         assert.equal(response.status, 200)
         const [write] = lastWrites(1)
         assert.equal(write.path, '/config')
@@ -409,14 +368,14 @@ describe('network', () => {
         { case: 'Wi-Fi turned on with no network named', change: stationChange({ networks: stationChange().networks.map((network) => ({ ...network, name: '' })) }) },
     ]) {
         it(`refuses ${name}`, async () => {
-            const response = await call('/api/network/station', { method: 'POST', body: change, cookie })
+            const response = await call('/api/network/station', { method: 'POST', body: change })
             assert.equal(response.status, 400)
             assert.equal(fake.state.writes.length, 0)
         })
     }
 
     it('changes only when the hotspot is on when that is all that changed', async () => {
-        await call('/api/network/hotspot', { method: 'POST', body: { broadcast: 1, name: '', password: null }, cookie })
+        await call('/api/network/hotspot', { method: 'POST', body: { broadcast: 1, name: '', password: null } })
         assert.deepEqual(
             fake.state.writes.map((write) => write.body),
             ['broadcastMode=1'],
@@ -425,14 +384,14 @@ describe('network', () => {
 
     it('renames the hotspot and keeps its password', async () => {
         fake.state.init.ssidPasswordAP = 'hotspot-pass'
-        await call('/api/network/hotspot', { method: 'POST', body: { broadcast: 1, name: 'Grizzl-E', password: null }, cookie })
+        await call('/api/network/hotspot', { method: 'POST', body: { broadcast: 1, name: 'Grizzl-E', password: null } })
         const [write] = lastWrites(1)
         assert.equal(write.path, '/configAP')
         assert.equal(write.body, 'ssidNameAP=Grizzl-E&ssidPasswordAP=hotspot-pass&ssidPasswordAPConf=hotspot-pass')
     })
 
     it('lists scanned networks once each, strongest first', async () => {
-        const { networks } = await (await call('/api/network/scan', { method: 'POST', body: {}, cookie })).json()
+        const { networks } = await (await call('/api/network/scan', { method: 'POST', body: {} })).json()
         assert.deepEqual(
             networks.map((network) => network.name),
             ['Home', 'Garage', 'Neighbour Wi-Fi'],
@@ -441,9 +400,8 @@ describe('network', () => {
 })
 
 describe('page login', () => {
-    it('switches to the new login, saves it to .env and keeps the device unlocked', async () => {
-        const { cookie } = await unlock()
-        const response = await call('/api/network/page-access', { method: 'POST', body: { username: 'owner', password: 'new-pass-9' }, cookie })
+    it('switches to the new login and saves it to .env', async () => {
+        const response = await call('/api/network/page-access', { method: 'POST', body: { username: 'owner', password: 'new-pass-9' } })
         assert.equal(response.status, 200)
         assert.deepEqual(fake.state.login, { user: 'owner', password: 'new-pass-9' })
 
@@ -454,16 +412,11 @@ describe('page login', () => {
         const status = await call('/api/status')
         assert.equal(status.status, 200)
 
-        const renewed = response.headers.get('set-cookie').split(';')[0]
-        assert.deepEqual(await (await call('/api/edit', { cookie: renewed })).json(), { unlocked: true })
-        assert.deepEqual(await (await call('/api/edit', { cookie })).json(), { unlocked: false })
-
         login.password = 'new-pass-9'
     })
 
     it('refuses a login the dashboard could not write back to .env', async () => {
-        const { cookie } = await unlock()
-        const response = await call('/api/network/page-access', { method: 'POST', body: { username: 'owner', password: 'has space' }, cookie })
+        const response = await call('/api/network/page-access', { method: 'POST', body: { username: 'owner', password: 'has space' } })
         assert.equal(response.status, 400)
         assert.equal(fake.state.writes.length, 0)
     })

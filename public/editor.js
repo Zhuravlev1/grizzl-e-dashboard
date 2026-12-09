@@ -1,4 +1,4 @@
-import { describeError, getJson, sendJson } from './api.js'
+import { describeError, sendJson } from './api.js'
 import { byId, element } from './dom.js'
 import { t } from './i18n.js'
 import { deviceClock, timeZoneOptions, toScanEntry, toSettingWrite } from './model.js'
@@ -15,7 +15,7 @@ const BroadcastAlwaysOff = 2
 const ActionPrompts = Object.freeze({
     chargeNow: () => ({
         title: t('Turn off every limit and schedule?'),
-        text: t('Charging is allowed again, and the time, energy and cost limits, both schedules, Charge now and For one charge only all switch off.'),
+        text: t('Charging is switched back on, and the time, energy and cost limits, both schedules, Charge now and For one charge only all switch off.'),
         confirm: t('Turn them off'),
     }),
     resetCounterA: () => ({ title: t('Reset counter A?'), text: t('Its energy and cost go back to zero. This cannot be undone.'), confirm: t('Reset') }),
@@ -38,19 +38,8 @@ const ActionResults = Object.freeze({
     factoryReset: () => t('The charger is resetting to factory settings.'),
 })
 
-export function createEditor({ refreshStatus, refreshNetwork, renderNetwork, networkSettings }) {
+export function createEditor({ refreshStatus, refreshNetwork, networkSettings }) {
     const dom = {
-        toggle: byId('edit-toggle'),
-        toggleLabel: byId('edit-label'),
-        modeNote: byId('mode-note'),
-        footerMode: byId('footer-mode'),
-        lockDevice: byId('lock-device'),
-        fieldsets: [...document.querySelectorAll('fieldset[data-edit]')],
-        unlockDialog: byId('unlock-dialog'),
-        unlockForm: byId('unlock-form'),
-        unlockPassword: byId('unlock-password'),
-        unlockError: byId('unlock-error'),
-        unlockSubmit: byId('unlock-submit'),
         confirmDialog: byId('confirm-dialog'),
         confirmTitle: byId('confirm-title'),
         confirmText: byId('confirm-text'),
@@ -66,8 +55,6 @@ export function createEditor({ refreshStatus, refreshNetwork, renderNetwork, net
     }
 
     const state = {
-        unlocked: false,
-        editing: false,
         held: new Map(),
         baselines: {},
         saving: null,
@@ -90,10 +77,6 @@ export function createEditor({ refreshStatus, refreshNetwork, renderNetwork, net
 
     function showFailure(error) {
         showToast(t('Not saved. {reason}', { reason: describeError(error) }), 'error')
-        if (error.code === 'locked') {
-            state.unlocked = false
-            setEditing(false)
-        }
     }
 
     function hold(shown) {
@@ -116,7 +99,7 @@ export function createEditor({ refreshStatus, refreshNetwork, renderNetwork, net
     }
 
     function isTyping(input) {
-        return state.editing && input === document.activeElement && typedInputs.has(input.type)
+        return input === document.activeElement && typedInputs.has(input.type)
     }
 
     function inputValue(input) {
@@ -286,7 +269,7 @@ export function createEditor({ refreshStatus, refreshNetwork, renderNetwork, net
         if (change.username === '') {
             return {
                 title: t('Remove the page login?'),
-                text: t("Anyone on your network could then open the charger's page and change it, and this dashboard would stop asking for a password before editing."),
+                text: t("Anyone on your network could then open the charger's page and change it."),
                 confirm: t('Remove the login'),
                 danger: true,
             }
@@ -319,7 +302,7 @@ export function createEditor({ refreshStatus, refreshNetwork, renderNetwork, net
 
     function updateSaveButtons() {
         for (const button of dom.saveButtons) {
-            button.disabled = !state.editing || state.saving !== null || !isDirty(button.dataset.save)
+            button.disabled = state.saving !== null || !isDirty(button.dataset.save)
         }
     }
 
@@ -365,14 +348,6 @@ export function createEditor({ refreshStatus, refreshNetwork, renderNetwork, net
             button.removeAttribute('aria-busy')
             updateSaveButtons()
         }
-    }
-
-    function discardNetworkDrafts() {
-        for (const name of Object.keys(Sections)) clearPasswords(name)
-        state.scanned = null
-        dom.scanResults.hidden = true
-        dom.scanResults.replaceChildren()
-        renderNetwork()
     }
 
     function markSlotNamed(card) {
@@ -446,95 +421,23 @@ export function createEditor({ refreshStatus, refreshNetwork, renderNetwork, net
         select.value = selected
     }
 
-    function renderMode() {
-        dom.toggle.setAttribute('aria-pressed', String(state.editing))
-        dom.toggleLabel.textContent = state.editing ? t('Done') : t('Edit')
-        dom.toggle.title = state.editing ? t('Stop editing') : t('Change the charger settings')
-        dom.modeNote.textContent = state.editing ? t('Editing: each change goes straight to the charger.') : t('Press Edit to change the charger settings.')
-        dom.footerMode.textContent = state.editing ? t('Editing · each change goes straight to the charger') : t('Viewing · press Edit to change settings')
-        dom.lockDevice.hidden = !state.unlocked
-    }
-
-    function setEditing(on) {
-        state.editing = on
-        document.body.toggleAttribute('data-editing', on)
-        for (const fieldset of dom.fieldsets) fieldset.disabled = !on
-        if (!on) {
-            state.held.clear()
-            discardNetworkDrafts()
-        }
-        renderMode()
-        updateSaveButtons()
-        refreshStatus()
-    }
-
-    function askToUnlock() {
-        dom.unlockError.hidden = true
-        dom.unlockPassword.value = ''
-        dom.unlockDialog.showModal()
-        return new Promise((resolve) => {
-            dom.unlockDialog.addEventListener('close', () => resolve(state.unlocked), { once: true })
-        })
-    }
-
-    async function unlock(event) {
-        event.preventDefault()
-        dom.unlockSubmit.setAttribute('aria-busy', 'true')
-        dom.unlockSubmit.disabled = true
-        try {
-            await sendJson('/api/edit', { body: { password: dom.unlockPassword.value } })
-            state.unlocked = true
-            dom.unlockDialog.close()
-        } catch (error) {
-            dom.unlockError.textContent = describeError(error)
-            dom.unlockError.hidden = false
-            dom.unlockPassword.select()
-        } finally {
-            dom.unlockSubmit.disabled = false
-            dom.unlockSubmit.removeAttribute('aria-busy')
-        }
-    }
-
-    async function toggleEditing() {
-        if (state.editing) return setEditing(false)
-        if (!state.unlocked && !(await askToUnlock())) return
-        setEditing(true)
-    }
-
-    async function lockDevice() {
-        try {
-            await sendJson('/api/edit', { method: 'DELETE' })
-        } catch (error) {
-            showToast(describeError(error), 'error')
-            return
-        }
-        state.unlocked = false
-        setEditing(false)
-        showToast(t('This device is locked. Editing needs the password again.'), 'ok')
-    }
-
     function refreshTexts() {
         fillSelect(dom.minVoltageSelect, minVoltageSteps.map((value) => ({ value: String(value), label: t('{value} V', { value }) })))
-        renderMode()
         renderScan()
     }
 
     function listen() {
-        dom.toggle.addEventListener('click', toggleEditing)
-        dom.lockDevice.addEventListener('click', lockDevice)
-        dom.unlockForm.addEventListener('submit', unlock)
         dom.scanButton.addEventListener('click', scan)
         dom.networkGrid.addEventListener('input', onNetworkInput)
         dom.networkGrid.addEventListener('change', updateSaveButtons)
 
         document.addEventListener('change', (event) => {
-            if (state.editing && event.target instanceof HTMLElement && event.target.matches('[data-control]')) writeControl(event.target)
+            if (event.target instanceof HTMLElement && event.target.matches('[data-control]')) writeControl(event.target)
         })
         document.addEventListener('click', (event) => {
             if (!(event.target instanceof Element)) return
             const dismiss = event.target.closest('[data-dismiss]')
             if (dismiss) return dismiss.closest('dialog').close()
-            if (!state.editing) return
             const action = event.target.closest('[data-action]')
             if (action) return runAction(action)
             const save = event.target.closest('[data-save]')
@@ -542,16 +445,10 @@ export function createEditor({ refreshStatus, refreshNetwork, renderNetwork, net
         })
     }
 
-    async function start() {
+    function start() {
         fillSelect(dom.timeZoneSelect, timeZoneOptions())
         refreshTexts()
         listen()
-        try {
-            state.unlocked = (await getJson('/api/edit')).unlocked
-        } catch {
-            state.unlocked = false
-        }
-        renderMode()
     }
 
     return {
@@ -559,7 +456,7 @@ export function createEditor({ refreshStatus, refreshNetwork, renderNetwork, net
         refreshTexts,
         valueFor,
         isTyping,
-        networkBusy: () => state.editing && (state.saving !== null || dom.networkGrid.contains(document.activeElement) || Object.keys(Sections).some(isDirty)),
+        networkBusy: () => state.saving !== null || dom.networkGrid.contains(document.activeElement) || Object.keys(Sections).some(isDirty),
         afterNetworkRender: takeBaselines,
     }
 }

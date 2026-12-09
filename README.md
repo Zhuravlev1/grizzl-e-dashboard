@@ -3,12 +3,13 @@
 A local page for a Grizzl-E charger (EVEUS Pro hardware) that reads and changes the charger
 through its own web API.
 
-The page shows live readings, session history and every setting with its current value. It opens
-in view mode; **Edit** in the header turns the controls on, after the charger page's password.
+The page shows live readings, session history and every setting with its current value, and every
+control changes the charger directly.
 
 ## Run
 
-Needs Node 22 or newer, and nothing else.
+Needs Node 22.13 or newer, and nothing else: it stores recorded charges with Node's built-in
+`node:sqlite`. That runs on a Raspberry Pi with a 64-bit OS too.
 
 ```bash
 cp .env.example .env    # then fill in the charger's address and web login
@@ -25,10 +26,11 @@ options, cloud, device). Each has its own
 address, such as `/#schedule`, so a reload or a bookmark opens the same tab. They sit in a sidebar
 on a wide screen and in a bottom bar on a phone.
 
-The page speaks English and Ukrainian, and has a light and a dark theme. Both switches sit in the
-header. The first visit follows the browser's language and the system theme; a choice made in the
-header is remembered in `localStorage`. `public/boot.js` applies the saved choice before the page
-draws, so it never flashes the wrong theme or language.
+The page speaks English and Ukrainian, and has a light and a dark theme. The language follows the
+charger's own page language, set under Advanced: UA shows Ukrainian, and EN, FR and SP show English.
+The theme switch sits in the header. The first visit follows the browser's language and the system
+theme until the charger answers; both are remembered in `localStorage`, and `public/boot.js` applies
+them before the page draws, so it never flashes the wrong theme or language.
 
 Ukrainian lives in `public/uk.js`, keyed by the English text it replaces. Text written in
 `index.html` is translated in place; text the code builds goes through `t()` in `public/i18n.js`.
@@ -37,13 +39,10 @@ cannot ship in English only.
 
 ## Editing
 
-Press **Edit** and enter the password of the charger's own page, the one in `.env`. The browser
-then stays unlocked for 30 days; **Lock this device** in the footer forgets it sooner. Unlocking is
-per browser, so a phone and a laptop each unlock once. If the charger's page has no password, an
-empty one unlocks.
-
-While editing, every switch, slider, field and picker writes to the charger the moment it changes,
-and a short note confirms it or says why the charger refused. A control keeps the value you gave it
+There is no edit mode and no password to enter: every switch, slider, field and picker writes to
+the charger the moment it changes, and a short note confirms it or says why the charger refused.
+Anyone who can open the page can change the charger, so with `HOST=0.0.0.0` that is anyone on the
+home network. A control keeps the value you gave it
 for a few seconds, so the two-second refresh does not flick it back before the charger catches up.
 
 Some changes ask first, because they cannot be undone or can take the charger off the network:
@@ -63,8 +62,7 @@ put each one into a slot.
   password restarts the charger.
 - **Page login** changes the login of the charger's page, which is also the login this server
   uses. The server tries the new login until the charger answers to it, then writes it into
-  `.env`, so it keeps working after a restart. Every unlocked browser has to unlock again with the
-  new password. If the charger does not come back within 45 seconds, the page says so and the new
+  `.env`, so it keeps working after a restart. If the charger does not come back within 45 seconds, the page says so and the new
   login has to go into `.env` by hand.
 
 ## How it works
@@ -81,8 +79,8 @@ browser ──POST /api/network/page-access▶ server.mjs ──POST /configHttp
 browser ──POST /api/network/scan───────▶ server.mjs ──POST /scan, /scanResult▶ charger
 browser ──GET  /api/events─────────────▶ server.mjs ──POST /getLogData─────▶ charger
 browser ──GET  /api/events.csv─────────▶ server.mjs ──POST /getLogData─────▶ charger
-browser ──GET  /api/charges────────────▶ server.mjs ──reads───────────────▶ data/charges/
-browser ──GET  /api/charge?id=…────────▶ server.mjs ──reads───────────────▶ data/charges/
+browser ──GET  /api/charges────────────▶ server.mjs ──reads───────────────▶ data/charges.db
+browser ──GET  /api/charge?id=…────────▶ server.mjs ──reads───────────────▶ data/charges.db
 ```
 
 `server.mjs` holds the login, so it never reaches the browser, and it caches answers (one second
@@ -99,12 +97,9 @@ it on: `network.mjs` picks the fields the page shows and replaces each password 
 `passwordSet: true | false`, and only that projection is cached. The page has no login of its own,
 so anyone on the home network can open it; that is why the passwords stay on the server.
 
-Writes go through `/api/edit` first:
+Writes have a few rules:
 
-- `POST /api/edit` checks the password against the one in `.env` and sets an `HttpOnly`,
-  `SameSite=Strict` cookie. The cookie is an HMAC keyed by that password, so changing the charger's
-  password ends every unlock. `DELETE /api/edit` clears it.
-- Every write needs that cookie, a JSON body and a request from this page itself (`Origin` and
+- Every write needs a JSON body and a request from this page itself (`Origin` and
   `Sec-Fetch-Site`), so another site open in the same browser cannot change the charger.
 - `writes.mjs` turns each change into the exact form the charger's page posts, and refuses a value
   outside what the charger accepts before anything is sent.
@@ -124,7 +119,7 @@ back into settings; the labels follow the charger's own web page. `public/app.js
 seconds while the tab is visible and keeps the last fifteen minutes of readings in `localStorage`
 for the chart. The chart draws power, current, voltage, or both temperatures (relay and plug) as
 two lines; hovering it, tapping it or the arrow keys read out the values at one moment, and Escape
-or a tap elsewhere puts it back to now. `public/editor.js` runs edit mode: the unlock, each write, the confirmations and the
+or a tap elsewhere puts it back to now. `public/editor.js` sends each write and runs the confirmations and the
 Network forms.
 
 The History tab reads the charger's event log while it is open, once a minute. `events.mjs` parses
@@ -144,10 +139,12 @@ charge details come from the cloud, which stored those readings. So the server r
 itself.
 
 `charges.mjs` reads `/main` every 10 seconds (it shares the status cache, so it costs the charger no
-extra request while a page is open). While `sessionStarted` is 1 it appends one line to
-`data/charges/<start>.jsonl`: this computer's time, voltage, current, power, the session's kWh and
-cost as the charger counts them, both temperatures, and the active rate with its price. It writes a
-start line when the session begins and an end line when it stops. An 8-hour charge is about 350 KB.
+extra request while a page is open). It keeps them in SQLite, in `data/charges.db`: a `charges` row
+per charge (start, when recording began, end) and, while `sessionStarted` is 1, a `samples` row per
+reading with this computer's time, voltage, current, power, the session's kWh and cost as the charger
+counts them, both temperatures, and the active rate with its price. An 8-hour charge is about
+440 KB. The database runs in WAL mode, so a power cut loses at most the last reading, never the
+file. The list reads only each charge's last reading; the detail reads one charge's readings.
 
 The History tab lists the recorded charges; one opens with a chart (current, power, voltage or
 temperature), the totals, average current, peak power, the voltage range, the time plugged in
@@ -155,10 +152,11 @@ against the time actually charging, and the energy and cost under each rate. The
 follows which rate the charger reported as active at each reading, and the cost is the charger's own.
 
 It records only while the server runs. Started part-way into a charge, it carries on: what came
-before it is one sum, and the detail says how far in it began. Restarted during a charge, it picks
-the same file up again; if the charge ended while it was down, it closes the file at its last
-reading. `DATA_DIR` moves the folder, and `RECORD_INTERVAL_MS` changes the 10 seconds. `data/` is
-in `.gitignore`.
+before it is one sum, and the detail says how far in it began. Restarted during a charge, it carries
+on the same charge; if the charge ended while it was down, it closes it at its last reading.
+`DB_FILE` moves the database, and `RECORD_INTERVAL_MS` changes the 10 seconds. `data/` is in
+`.gitignore`. `node:sqlite` is still marked experimental, so the npm scripts start Node with
+`--disable-warning=ExperimentalWarning` to keep its notice out of the log.
 
 ### Event log limits
 
@@ -241,7 +239,7 @@ replaced with fake ones.
 
 `test/server.test.mjs` starts `server.mjs` against `tools/fake-charger.mjs`, a stand-in that
 speaks the same API, applies the writes it receives and records them, so every write path is
-tested without touching the real charger. Run it on its own to try edit mode by hand:
+tested without touching the real charger. Run it on its own to try changes by hand:
 
 ```bash
 PORT=8751 node tools/fake-charger.mjs

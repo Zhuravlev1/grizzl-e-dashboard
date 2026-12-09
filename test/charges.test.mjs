@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, before, describe, it } from 'node:test'
+import { after, afterEach, before, describe, it } from 'node:test'
 
 import { chargeIdFor, createChargeStore, createRecorder, summarizeCharge, toChargeSample } from '../charges.mjs'
+import { chargeChart } from '../public/charges.js'
 
 const minute = 60_000
 const nightStart = Date.parse('2026-12-09T23:00:00+02:00')
@@ -34,16 +35,15 @@ function sample(minutes, overrides) {
 
 describe('summarizeCharge', () => {
     const startedAt = nightStart - 20 * minute
-    const records = [
-        { type: 'start', startedAt, recordedFrom: startedAt },
+    const charge = { id: 'a', startedAt, recordedFrom: startedAt, endedAt: startedAt + 45 * minute }
+    const samples = [
         sample(0, { sessionEnergy: 0, sessionMoney: 0, voltMeas1: 214, curMeas1: 0, powerMeas: 0 }),
         sample(10, { sessionEnergy: 1, sessionMoney: 4.32, voltMeas1: 205, curMeas1: 32 }),
         sample(20, { sessionEnergy: 2, sessionMoney: 8.64, voltMeas1: 200, curMeas1: 33, temperature1: 36 }),
         sample(30, { sessionEnergy: 3, sessionMoney: 10.8, voltMeas1: 190, curMeas1: 32, powerMeas: 7070, activeTarif: 1 }),
         sample(40, { sessionEnergy: 4, sessionMoney: 12.96, voltMeas1: 182, curMeas1: 0, powerMeas: 0, activeTarif: 1 }),
-        { type: 'end', endedAt: startedAt + 45 * minute },
     ]
-    const summary = summarizeCharge('a', records)
+    const summary = summarizeCharge(charge, samples)
 
     it('splits the energy and cost by the rate the charger applied', () => {
         assert.deepEqual(summary.byRate, [
@@ -74,13 +74,13 @@ describe('summarizeCharge', () => {
     })
 
     it('keeps what happened before the dashboard saw the charge apart', () => {
-        const late = summarizeCharge('b', [{ type: 'start', startedAt, recordedFrom: startedAt + 30 * minute }, ...records.slice(4)])
+        const late = summarizeCharge({ ...charge, recordedFrom: startedAt + 30 * minute }, samples.slice(3))
         assert.equal(late.partial, true)
         assert.deepEqual(late.byRate[0], { rate: null, price: null, kwh: 3, cost: 10.8 })
     })
 
     it('says a charge with no end is still going', () => {
-        const going = summarizeCharge('c', records.slice(0, -1))
+        const going = summarizeCharge({ ...charge, endedAt: null }, samples)
         assert.equal(going.active, true)
         assert.equal(going.endedAt, null)
     })
@@ -95,6 +95,10 @@ describe('createRecorder', () => {
     before(async () => {
         dir = await mkdtemp(join(tmpdir(), 'grizzl-e-charges-'))
     })
+    afterEach(() => {
+        store?.close()
+        store = undefined
+    })
     after(async () => {
         await rm(dir, { recursive: true, force: true })
     })
@@ -103,13 +107,18 @@ describe('createRecorder', () => {
         return createRecorder({ store, read: async () => ({ data: feed }), intervalMs: 10_000, now: () => clock })
     }
 
+    function reopen(name) {
+        store?.close()
+        store = createChargeStore(join(dir, name))
+    }
+
     it('records a charge from its start to its end', async () => {
-        store = createChargeStore(join(dir, 'one'))
+        reopen('one.db')
         const recording = recorder()
         clock = Date.parse('2026-12-09T23:40:00+02:00')
         feed = raw({ sessionStarted: 0 })
         await recording.tick()
-        assert.deepEqual(await store.ids(), [])
+        assert.deepEqual(store.list(), [])
 
         feed = raw({ sessionTime: 5, sessionEnergy: 0.01 })
         clock += 10_000
@@ -121,15 +130,16 @@ describe('createRecorder', () => {
         clock += 10_000
         await recording.tick()
 
-        const [charge] = await store.list()
+        const [charge] = store.list()
         assert.equal(charge.id, chargeIdFor(Date.parse('2026-12-09T23:40:05+02:00')))
         assert.equal(charge.active, false)
         assert.equal(charge.energyKwh, 0.035)
         assert.equal(charge.cost, 0.15)
+        assert.equal(store.detail(charge.id).samples, 3)
     })
 
     it('starts a new charge when the charger starts a new session between two looks', async () => {
-        store = createChargeStore(join(dir, 'two'))
+        reopen('two.db')
         const recording = recorder()
         clock = Date.parse('2026-12-10T10:00:00+02:00')
         feed = raw({ sessionTime: 600, sessionEnergy: 1 })
@@ -137,40 +147,80 @@ describe('createRecorder', () => {
         clock += 10_000
         feed = raw({ sessionTime: 3, sessionEnergy: 0 })
         await recording.tick()
-        const listed = await store.list()
+        const listed = store.list()
         assert.equal(listed.length, 2)
         assert.equal(listed[0].active, true)
         assert.equal(listed[1].active, false)
     })
 
     it('carries on the same charge after the dashboard restarts', async () => {
-        store = createChargeStore(join(dir, 'three'))
+        reopen('three.db')
         clock = Date.parse('2026-12-11T01:00:00+02:00')
         feed = raw({ sessionTime: 60, sessionEnergy: 0.1 })
         await recorder().tick()
+        reopen('three.db')
         clock += 5 * minute
         feed = raw({ sessionTime: 360, sessionEnergy: 0.6 })
         await recorder().tick()
-        const listed = await store.list()
+        const listed = store.list()
         assert.equal(listed.length, 1)
         assert.equal(listed[0].samples, 2)
+        assert.equal(listed[0].energyKwh, 0.6)
     })
 
     it('closes a charge it lost track of while it was not running', async () => {
-        store = createChargeStore(join(dir, 'four'))
+        reopen('four.db')
         clock = Date.parse('2026-12-12T01:00:00+02:00')
         feed = raw({ sessionTime: 60, sessionEnergy: 0.1 })
         await recorder().tick()
+        reopen('four.db')
         clock += 6 * 60 * minute
         feed = raw({ sessionStarted: 0 })
         await recorder().tick()
-        const [charge] = await store.list()
+        const [charge] = store.list()
         assert.equal(charge.active, false)
         assert.equal(charge.endedAt, Date.parse('2026-12-12T01:00:00+02:00'))
     })
 
-    it('refuses an id that is not a recorded charge', async () => {
-        assert.equal(await store.detail('../../.env'), null)
-        assert.equal(await store.detail('2026-01-01T00-00-00-000Z'), null)
+    it('refuses an id that is not a recorded charge', () => {
+        reopen('five.db')
+        assert.equal(store.detail('../../.env'), null)
+        assert.equal(store.detail('2026-01-01T00-00-00-000Z'), null)
+        assert.equal(store.detail(undefined), null)
+    })
+})
+
+describe('chargeChart', () => {
+    const points = [
+        { t: nightStart, a: 0, kw: 0, v: 216, relay: 14, plug: null },
+        { t: nightStart + minute, a: 16, kw: 3.4, v: 212, relay: 16, plug: 9 },
+        { t: nightStart + 2 * minute, a: 32, kw: 6.7, v: 208, relay: 18, plug: 11 },
+    ]
+
+    it('places every reading on the chart so the hover tip can sit on it', () => {
+        const chart = chargeChart(points, 'current')
+        assert.deepEqual(
+            chart.readings.map(({ t, left, tops }) => ({ t, left, tops })),
+            [
+                { t: nightStart, left: 0, tops: [1] },
+                { t: nightStart + minute, left: 0.5, tops: [0.5] },
+                { t: nightStart + 2 * minute, left: 1, tops: [0] },
+            ],
+        )
+        assert.equal(chart.readings[1].point, points[1])
+    })
+
+    it('keeps each temperature line in its place when one has no reading', () => {
+        const chart = chargeChart(points, 'temperature')
+        assert.equal(chart.lines.length, 2)
+        assert.deepEqual(chart.readings[0].tops, [1 - 5 / 9, null])
+        assert.deepEqual(
+            chart.series.lines.map((line) => line.label),
+            ['Relay', 'Plug'],
+        )
+    })
+
+    it('has nothing to inspect with fewer than two readings', () => {
+        assert.deepEqual(chargeChart(points.slice(0, 1), 'power').readings, [])
     })
 })

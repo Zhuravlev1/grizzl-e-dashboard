@@ -1,4 +1,3 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { networkInterfaces } from 'node:os'
@@ -13,10 +12,7 @@ import { toNetworkSettings, toScanResults } from './network.mjs'
 import { actionWrites, hotspotWrites, InvalidWrite, pageAccessConfig, Replies, settingWrite, stationConfig } from './writes.mjs'
 
 const publicDir = fileURLToPath(new URL('./public/', import.meta.url))
-const editCookie = 'grizzl-e-edit'
-const editCookieMaxAgeSeconds = 30 * 24 * 60 * 60
 const maxBodyBytes = 16 * 1024
-const wrongPasswordDelayMs = 600
 const scanTimeoutMs = 15_000
 const scanPollMs = 1000
 const loginCheckTimeoutMs = Number(process.env.LOGIN_CHECK_TIMEOUT_MS || 45_000)
@@ -58,7 +54,7 @@ const sessions = cachedUpstream('/get_logResult', 15_000)
 const network = cachedUpstream('/init', 30_000, toNetworkSettings)
 const eventLog = cachedUpstream('/getLogData', 60_000, (text) => text, (path) => charger.readText(path, { timeoutMs: eventLogTimeoutMs }))
 const caches = [status, sessions, network]
-const charges = createChargeStore(config.dataDir, { intervalMs: config.recordIntervalMs })
+const charges = createChargeStore(config.dbFile, { intervalMs: config.recordIntervalMs })
 const recorder = createRecorder({ store: charges, read: status, intervalMs: config.recordIntervalMs, log: console.log })
 
 let writeQueue = Promise.resolve()
@@ -77,7 +73,7 @@ function readConfig(env) {
         envFile: env.ENV_FILE || fileURLToPath(new URL('./.env', import.meta.url)),
         host: env.HOST || '127.0.0.1',
         port: Number(env.PORT || 8740),
-        dataDir: env.DATA_DIR || fileURLToPath(new URL('./data/charges/', import.meta.url)),
+        dbFile: env.DB_FILE || fileURLToPath(new URL('./data/charges.db', import.meta.url)),
         recordIntervalMs: Number(env.RECORD_INTERVAL_MS || 10_000),
     }
 }
@@ -142,35 +138,6 @@ async function sendExpectingRestart(write) {
     }
 }
 
-function digest(text) {
-    return createHash('sha256').update(text).digest()
-}
-
-function sameText(first, second) {
-    return timingSafeEqual(digest(first), digest(second))
-}
-
-function editToken() {
-    return createHmac('sha256', charger.credentials().password).update('grizzl-e edit').digest('base64url')
-}
-
-function editCookieHeader(token, maxAgeSeconds) {
-    return `${editCookie}=${token}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=Strict`
-}
-
-function readCookie(request, name) {
-    for (const part of (request.headers.cookie ?? '').split(';')) {
-        const [key, ...value] = part.trim().split('=')
-        if (key === name) return value.join('=')
-    }
-    return undefined
-}
-
-function isUnlocked(request) {
-    const token = readCookie(request, editCookie)
-    return token !== undefined && sameText(token, editToken())
-}
-
 function originHost(origin) {
     try {
         return new URL(origin).host
@@ -206,23 +173,7 @@ async function readJson(request) {
 
 const guarded = (handler) => async (request) => {
     assertSameOrigin(request)
-    if (!isUnlocked(request)) throw new RequestError(401, 'locked', 'Unlock editing first.')
     return handler(await readJson(request))
-}
-
-async function unlock(request) {
-    assertSameOrigin(request)
-    const body = await readJson(request)
-    if (typeof body?.password !== 'string' || !sameText(body.password, charger.credentials().password)) {
-        await delay(wrongPasswordDelayMs)
-        throw new RequestError(403, 'wrong_password', 'That is not the password of the charger’s page.')
-    }
-    return { body: { unlocked: true }, headers: { 'set-cookie': editCookieHeader(editToken(), editCookieMaxAgeSeconds) } }
-}
-
-async function lock(request) {
-    assertSameOrigin(request)
-    return { body: { unlocked: false }, headers: { 'set-cookie': editCookieHeader('', 0) } }
 }
 
 function underExternalLimit(raw) {
@@ -319,10 +270,7 @@ async function savePageAccess(body) {
         charger.useCredentials(credentials)
         const persisted = await persistCredentials(credentials)
         invalidateAll()
-        return {
-            body: { saved: true, persisted },
-            headers: { 'set-cookie': editCookieHeader(editToken(), editCookieMaxAgeSeconds) },
-        }
+        return { body: { saved: true, persisted } }
     })
 }
 
@@ -351,12 +299,12 @@ const routes = new Map([
             return { body: { fetchedAt, data: parseEventLog(data) } }
         },
     ],
-    ['GET /api/charges', async () => ({ body: { data: await charges.list() } })],
+    ['GET /api/charges', async () => ({ body: { data: charges.list() } })],
     [
         'GET /api/charge',
         async (request) => {
             const id = new URL(request.url, 'http://localhost').searchParams.get('id')
-            const charge = await charges.detail(id)
+            const charge = charges.detail(id)
             if (!charge) throw new RequestError(404, 'not_found', 'There is no recorded charge with that id.')
             return { body: { data: charge } }
         },
@@ -373,9 +321,6 @@ const routes = new Map([
     ],
     ['GET /api/sessions', async () => ({ body: await sessions() })],
     ['GET /api/network', async () => ({ body: await network() })],
-    ['GET /api/edit', async (request) => ({ body: { unlocked: isUnlocked(request) } })],
-    ['POST /api/edit', unlock],
-    ['DELETE /api/edit', lock],
     ['POST /api/settings', guarded(writeSetting)],
     ['POST /api/actions', guarded(runAction)],
     ['POST /api/network/station', guarded(saveStation)],

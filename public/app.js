@@ -38,8 +38,6 @@ const themeStorageKey = 'grizzl-e.theme'
 const Themes = Object.freeze({ Auto: 'auto', Light: 'light', Dark: 'dark' })
 const ThemeLabels = Object.freeze({ [Themes.Auto]: 'Auto', [Themes.Light]: 'Light', [Themes.Dark]: 'Dark' })
 const themeCycle = Object.freeze([Themes.Auto, Themes.Light, Themes.Dark])
-const LocaleCodes = Object.freeze({ [Locales.En]: 'EN', [Locales.Uk]: 'UA' })
-const LocaleNames = Object.freeze({ [Locales.En]: 'English', [Locales.Uk]: 'Українська' })
 const Tabs = Object.freeze({
     home: { title: 'Home', sub: 'Live status, this session and recent charging' },
     schedule: { title: 'Schedule', sub: 'Charging windows, rates, session limits and the clock' },
@@ -95,9 +93,8 @@ const dom = {
     sessionSince: byId('session-since'),
     currentRange: byId('current-limit'),
     currentRangeValue: byId('current-limit-value'),
-    currentInputs: [...document.querySelectorAll('.current-input')],
+    currentSelects: [...document.querySelectorAll('.current-select')],
     gaugeFill: byId('gauge-fill'),
-    gaugeFloor: byId('gauge-floor'),
     gaugeLimit: byId('gauge-limit'),
     gaugeTicks: byId('gauge-ticks'),
     bars: [...document.querySelectorAll('[data-bars]')],
@@ -141,6 +138,10 @@ const dom = {
     chargeWindow: byId('charge-window'),
     chargeChart: byId('charge-chart'),
     chargeChartSvg: document.querySelector('#charge-chart svg'),
+    chargeChartFrame: byId('charge-chart-frame'),
+    chargeChartCursor: byId('charge-chart-cursor'),
+    chargeChartMarks: byId('charge-chart-marks'),
+    chargeChartTip: byId('charge-chart-tip'),
     chargeChartHigh: byId('charge-chart-high'),
     chargeChartLow: byId('charge-chart-low'),
     chargeChartX: byId('charge-chart-x'),
@@ -177,8 +178,6 @@ const dom = {
     pageSub: byId('page-sub'),
     panels: [...document.querySelectorAll('[data-panel]')],
     tabLinks: [...document.querySelectorAll('[data-tab]')],
-    languageToggle: byId('language-toggle'),
-    languageCode: byId('language-code'),
     themeToggle: byId('theme-toggle'),
     themeColor: document.querySelector('meta[name="theme-color"]'),
 }
@@ -198,7 +197,7 @@ const live = {
     sessionFlag: undefined,
     series: 'power',
     inspectedAt: undefined,
-    ticksFor: 0,
+    ticksFor: '',
     timelineKey: '',
     history: loadHistory(),
     chargerOrigin: '',
@@ -213,6 +212,7 @@ const live = {
     chargesError: null,
     openCharge: null,
     chargeSeries: 'current',
+    chargeInspectedAt: undefined,
 }
 
 function niceStep(atLeast) {
@@ -276,6 +276,25 @@ function bindControl(input, value) {
     else input.value = value ?? ''
 }
 
+function fillCurrentSelect(select, view) {
+    const { minA, maxA } = view.numbers
+    if (!Number.isInteger(minA) || !Number.isInteger(maxA)) return
+    const amps = new Set(Array.from({ length: Math.max(maxA - minA + 1, 0) }, (_, index) => minA + index))
+    const reported = view.controls[select.dataset.control]
+    if (Number.isInteger(reported)) amps.add(reported)
+    const choices = [...amps].sort((left, right) => left - right)
+    const key = `${locale()}:${choices.join(',')}`
+    if (select.dataset.choices === key) return
+    select.dataset.choices = key
+    select.replaceChildren(
+        ...choices.map((value) => {
+            const option = element('option', undefined, t('{value} A', { value }))
+            option.value = String(value)
+            return option
+        }),
+    )
+}
+
 function paintRanges() {
     for (const range of dom.ranges) {
         const min = Number(range.min)
@@ -301,10 +320,9 @@ function render(view) {
     for (const node of dom.texts) node.textContent = view.text[node.dataset.text] ?? '—'
     fitStateHeading()
 
-    for (const input of [dom.currentRange, ...dom.currentInputs]) {
-        input.min = String(view.numbers.minA)
-        input.max = String(view.numbers.maxA)
-    }
+    dom.currentRange.min = String(view.numbers.minA)
+    dom.currentRange.max = String(view.numbers.maxA)
+    for (const select of dom.currentSelects) fillCurrentSelect(select, view)
     for (const input of dom.controls) {
         if (editor.isTyping(input)) continue
         const control = input.dataset.control
@@ -371,33 +389,44 @@ function gaugePoint(angleDegrees, radius) {
     return [100 + radius * Math.cos(radians), 100 + radius * Math.sin(radians)]
 }
 
-function buildTicks(maxA) {
-    const step = maxA <= 16 ? 1 : 2
-    const major = maxA <= 16 ? 4 : 8
+function gaugeShare(minA, maxA) {
+    return (value) => Math.min(Math.max(((Number.isFinite(value) ? value : minA) - minA) / (maxA - minA), 0), 1)
+}
+
+function buildTicks(minA, maxA) {
+    const span = maxA - minA
+    const step = span <= 16 ? 1 : 2
+    const major = span <= 16 ? 4 : 8
+    const share = gaugeShare(minA, maxA)
+    const amps = new Set([minA, maxA])
+    for (let value = Math.ceil(minA / step) * step; value <= maxA; value += step) amps.add(value)
     const nodes = []
-    for (let amps = 0; amps <= maxA; amps += step) {
-        const angle = gaugeStartAngle + (amps / maxA) * gaugeSweep
-        const isMajor = amps % major === 0
+    for (const value of [...amps].sort((left, right) => left - right)) {
+        const angle = gaugeStartAngle + share(value) * gaugeSweep
+        const clearOfEnds = value - minA >= major / 2 && maxA - value >= major / 2
+        const isMajor = value === minA || value === maxA || (value % major === 0 && clearOfEnds)
         const [x1, y1] = gaugePoint(angle, isMajor ? 66 : 70)
         const [x2, y2] = gaugePoint(angle, 74)
         nodes.push(svgElement('line', { class: isMajor ? 'tick tick-major' : 'tick', x1, y1, x2, y2 }))
         if (isMajor) {
             const [x, y] = gaugePoint(angle, 56)
-            nodes.push(svgElement('text', { class: 'tick-label', x, y }, String(amps)))
+            nodes.push(svgElement('text', { class: 'tick-label', x, y }, String(value)))
         }
     }
     dom.gaugeTicks.replaceChildren(...nodes)
-    live.ticksFor = maxA
 }
 
 function renderGauge({ currentA, limitA, minA, maxA }) {
-    if (!(maxA > 0)) return
-    if (live.ticksFor !== maxA) buildTicks(maxA)
-    const share = (value) => Math.min(Math.max((Number.isFinite(value) ? value : 0) / maxA, 0), 1)
-    const current = share(currentA)
-    dom.gaugeFill.style.strokeDashoffset = String(100 - current * 100)
-    dom.gaugeFill.style.opacity = current > 0.004 ? '1' : '0'
-    dom.gaugeFloor.style.strokeDasharray = `${share(minA) * 100} 100`
+    const low = Number.isFinite(minA) ? minA : 0
+    if (!(maxA > low)) return
+    const key = `${low}-${maxA}`
+    if (live.ticksFor !== key) {
+        buildTicks(low, maxA)
+        live.ticksFor = key
+    }
+    const share = gaugeShare(low, maxA)
+    dom.gaugeFill.style.strokeDashoffset = String(100 - share(currentA) * 100)
+    dom.gaugeFill.style.opacity = currentA >= 0.5 ? '1' : '0'
     dom.gaugeLimit.style.transform = `rotate(${gaugeStartAngle + share(limitA) * gaugeSweep}deg)`
 }
 
@@ -480,15 +509,15 @@ function chartTipRow(series, line, index, sample) {
     return row
 }
 
-function renderChartTip(series, sample, share) {
+function showChartTip(tip, cursor, series, sample, share) {
     const time = element('time', undefined, formatSampleTime(sample.t))
     time.dateTime = new Date(sample.t).toISOString()
-    dom.chartTip.replaceChildren(time, ...series.lines.map((line, index) => chartTipRow(series, line, index, sample)))
-    dom.chartTip.dataset.side = share > chartTipFlipAt ? 'left' : 'right'
-    dom.chartTip.style.left = `${share * 100}%`
-    dom.chartTip.hidden = false
-    dom.chartCursor.style.left = `${share * 100}%`
-    dom.chartCursor.hidden = false
+    tip.replaceChildren(time, ...series.lines.map((line, index) => chartTipRow(series, line, index, sample)))
+    tip.dataset.side = share > chartTipFlipAt ? 'left' : 'right'
+    tip.style.left = `${share * 100}%`
+    tip.hidden = false
+    cursor.style.left = `${share * 100}%`
+    cursor.hidden = false
 }
 
 function linePath(samples, read, point) {
@@ -578,7 +607,7 @@ function renderChart() {
         dom.chartCursor.hidden = true
         dom.chartTip.hidden = true
     } else {
-        renderChartTip(series, inspected, share(inspected.t))
+        showChartTip(dom.chartTip, dom.chartCursor, series, inspected, share(inspected.t))
     }
 }
 
@@ -765,11 +794,46 @@ function svgPath(commands, index) {
 function renderChargeChart() {
     const chart = chargeChart(live.openCharge.chart, live.chargeSeries)
     dom.chargeChart.dataset.series = live.chargeSeries
-    dom.chargeChartSvg.replaceChildren(...chart.lines.map(svgPath))
+    dom.chargeChartSvg.replaceChildren(...chart.lines.flatMap((commands, index) => (commands ? [svgPath(commands, index)] : [])))
     dom.chargeChartHigh.textContent = chart.high
     dom.chargeChartLow.textContent = chart.low
     dom.chargeChartX.replaceChildren(...chart.times.map((time) => element('span', undefined, time)))
     for (const input of dom.chargeSeries) input.checked = input.value === live.chargeSeries
+
+    const inspected = live.chargeInspectedAt === undefined ? undefined : nearestSample(chart.readings, live.chargeInspectedAt)
+    dom.chargeChartMarks.replaceChildren(...(inspected ? inspected.tops.flatMap((top, index) => (top === null ? [] : [chartMark(inspected.left, top, index)])) : []))
+    if (inspected) {
+        showChartTip(dom.chargeChartTip, dom.chargeChartCursor, chart.series, inspected.point, inspected.left)
+    } else {
+        dom.chargeChartTip.hidden = true
+        dom.chargeChartCursor.hidden = true
+    }
+}
+
+function inspectChargeAt(clientX) {
+    const points = live.openCharge?.chart ?? []
+    const bounds = dom.chargeChartFrame.getBoundingClientRect()
+    if (points.length < 2 || bounds.width === 0) return
+    const share = Math.min(Math.max((clientX - bounds.left) / bounds.width, 0), 1)
+    const first = points[0].t
+    const nearest = nearestSample(points, first + share * (points.at(-1).t - first))
+    if (nearest.t === live.chargeInspectedAt) return
+    live.chargeInspectedAt = nearest.t
+    renderChargeChart()
+}
+
+function stepChargeInspection(step) {
+    const points = live.openCharge?.chart ?? []
+    if (points.length === 0) return
+    const current = live.chargeInspectedAt === undefined ? points.length : points.indexOf(nearestSample(points, live.chargeInspectedAt))
+    live.chargeInspectedAt = points[Math.min(Math.max(current + step, 0), points.length - 1)].t
+    renderChargeChart()
+}
+
+function stopChargeInspecting() {
+    if (live.chargeInspectedAt === undefined) return
+    live.chargeInspectedAt = undefined
+    if (live.openCharge) renderChargeChart()
 }
 
 function chargeFact(fact) {
@@ -956,10 +1020,6 @@ function renderPreferences() {
     dom.themeToggle.title = themeLabel
     dom.themeToggle.setAttribute('aria-label', themeLabel)
 
-    const languageLabel = t('Language: {language}', { language: LocaleNames[locale()] })
-    dom.languageCode.textContent = LocaleCodes[locale()]
-    dom.languageToggle.title = languageLabel
-    dom.languageToggle.setAttribute('aria-label', languageLabel)
 
     dom.themeColor.content = getComputedStyle(document.body).backgroundColor
 }
@@ -992,6 +1052,12 @@ function switchLocale(next) {
     renderChargeDetail()
     if (!editor.networkBusy()) renderNetworkSettings()
     editor.refreshTexts()
+}
+
+function followChargerLanguage(raw) {
+    if (typeof raw.lang !== 'number') return
+    const next = raw.lang === 0 ? Locales.Uk : Locales.En
+    if (next !== locale()) switchLocale(next)
 }
 
 function formatAge(milliseconds) {
@@ -1035,6 +1101,7 @@ async function poll() {
     try {
         const { fetchedAt, data, charger } = await getJson('/api/status')
         live.raw = data
+        followChargerLanguage(data)
         if (charger && charger !== live.chargerOrigin) {
             live.chargerOrigin = charger
             dom.firmwareUpdate.href = new URL('/autoupdate', charger).href
@@ -1077,6 +1144,7 @@ dom.chartFrame.addEventListener('keydown', (event) => {
 })
 document.addEventListener('pointerdown', (event) => {
     if (!dom.chartFrame.contains(event.target)) stopInspecting()
+    if (!dom.chargeChartFrame.contains(event.target)) stopChargeInspecting()
 })
 
 for (const tab of dom.chartTabs) {
@@ -1118,6 +1186,19 @@ for (const input of dom.chargeSeries) {
 }
 dom.chargeDialog.addEventListener('close', () => {
     live.openCharge = null
+    live.chargeInspectedAt = undefined
+})
+dom.chargeChartFrame.addEventListener('pointerdown', (event) => inspectChargeAt(event.clientX))
+dom.chargeChartFrame.addEventListener('pointermove', (event) => inspectChargeAt(event.clientX))
+dom.chargeChartFrame.addEventListener('pointerleave', (event) => {
+    if (event.pointerType === 'mouse') stopChargeInspecting()
+})
+dom.chargeChartFrame.addEventListener('blur', stopChargeInspecting)
+dom.chargeChartFrame.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && live.chargeInspectedAt !== undefined) stopChargeInspecting()
+    else if (Object.hasOwn(ChartKeySteps, event.key)) stepChargeInspection(ChartKeySteps[event.key])
+    else return
+    event.preventDefault()
 })
 
 dom.historyNewer.addEventListener('click', () => turnEventPage(-1))
@@ -1130,14 +1211,12 @@ for (const input of dom.historyFilters) {
     })
 }
 
-dom.languageToggle.addEventListener('click', () => switchLocale(locale() === Locales.En ? Locales.Uk : Locales.En))
 dom.themeToggle.addEventListener('click', () => setTheme(themeCycle[(themeCycle.indexOf(currentTheme()) + 1) % themeCycle.length]))
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderPreferences)
 
 const editor = createEditor({
     refreshStatus: poll,
     refreshNetwork,
-    renderNetwork: renderNetworkSettings,
     networkSettings: () => live.network,
 })
 

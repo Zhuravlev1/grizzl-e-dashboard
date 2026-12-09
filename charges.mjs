@@ -1,12 +1,38 @@
-import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 export const chargingAmps = 0.5
 
 const sensorMissingBelow = -50
 const resumeToleranceMs = 3 * 60_000
 const chartPoints = 400
-const chargeIdPattern = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/
+const sampleColumns = Object.freeze(['t', 'v', 'a', 'kw', 'kwh', 'cost', 'relay', 'plug', 'rate', 'price'])
+
+const schema = `
+    pragma journal_mode = wal;
+    pragma synchronous = normal;
+    create table if not exists charges (
+        id text primary key,
+        started_at integer not null,
+        recorded_from integer not null,
+        ended_at integer
+    );
+    create table if not exists samples (
+        charge_id text not null references charges (id),
+        t integer not null,
+        v real,
+        a real,
+        kw real,
+        kwh real,
+        cost real,
+        relay real,
+        plug real,
+        rate integer,
+        price real
+    );
+    create index if not exists samples_by_charge on samples (charge_id, t);
+`
 
 function isNumber(value) {
     return typeof value === 'number' && Number.isFinite(value)
@@ -34,7 +60,6 @@ export function toChargeSample(raw, at) {
     const prices = [raw.tarif, raw.tarifAValue, raw.tarifBValue]
     const rate = isNumber(raw.activeTarif) && isNumber(prices[raw.activeTarif]) ? raw.activeTarif : 0
     return {
-        type: 'sample',
         t: at,
         v: isNumber(raw.voltMeas1) ? raw.voltMeas1 : null,
         a: isNumber(raw.curMeas1) ? raw.curMeas1 : null,
@@ -56,7 +81,7 @@ function isCharging(sample) {
     return isNumber(sample.a) && sample.a >= chargingAmps
 }
 
-function splitByRate(samples, start) {
+function splitByRate(samples, { partial, first }) {
     const byRate = new Map()
     const add = (key, entry, kwh, cost) => {
         const current = byRate.get(key) ?? { ...entry, kwh: 0, cost: 0 }
@@ -64,8 +89,8 @@ function splitByRate(samples, start) {
         current.cost += cost
         byRate.set(key, current)
     }
-    if (start.partial && (start.first.kwh > 0 || start.first.cost > 0)) {
-        add('before', { rate: null, price: null }, start.first.kwh ?? 0, start.first.cost ?? 0)
+    if (partial && (first.kwh > 0 || first.cost > 0)) {
+        add('before', { rate: null, price: null }, first.kwh ?? 0, first.cost ?? 0)
     }
     for (let index = 1; index < samples.length; index += 1) {
         const previous = samples[index - 1]
@@ -92,29 +117,30 @@ function thin(samples) {
     return picked.map(({ t, a, kw, v, relay, plug }) => ({ t, a, kw, v, relay, plug }))
 }
 
-export function summarizeCharge(id, records, { intervalMs = 10_000 } = {}) {
-    const start = records.find((record) => record.type === 'start')
-    const end = records.findLast((record) => record.type === 'end')
-    const samples = records.filter((record) => record.type === 'sample')
-    if (!start || samples.length === 0) return null
+function isPartial(charge, intervalMs) {
+    return charge.recordedFrom - charge.startedAt > 2 * intervalMs
+}
+
+export function summarizeCharge(charge, samples, { intervalMs = 10_000 } = {}) {
+    if (samples.length === 0) return null
     const first = samples[0]
     const last = samples.at(-1)
-    const partial = start.recordedFrom - start.startedAt > 2 * intervalMs
+    const partial = isPartial(charge, intervalMs)
     const charging = samples.filter(isCharging)
     const loaded = charging.length > 0 ? charging : samples.filter((sample) => sample.v > 0)
     const temperatures = samples.flatMap((sample) => [sample.relay, sample.plug])
 
     return {
-        id,
-        startedAt: start.startedAt,
-        endedAt: end?.endedAt ?? null,
-        active: !end,
-        recordedFrom: start.recordedFrom,
+        id: charge.id,
+        startedAt: charge.startedAt,
+        endedAt: charge.endedAt ?? null,
+        active: charge.endedAt === null || charge.endedAt === undefined,
+        recordedFrom: charge.recordedFrom,
         partial,
         samples: samples.length,
         energyKwh: roundTo(last.kwh, 3),
         cost: roundTo(last.cost, 2),
-        sessionSeconds: Math.round(((end?.endedAt ?? last.t) - start.startedAt) / 1000),
+        sessionSeconds: Math.round(((charge.endedAt ?? last.t) - charge.startedAt) / 1000),
         chargingSeconds: chargingSeconds(samples),
         averageCurrent: roundTo(mean(charging.map((sample) => sample.a)), 2),
         maxPower: roundTo(extreme(samples.map((sample) => sample.kw), Math.max), 2),
@@ -127,58 +153,68 @@ export function summarizeCharge(id, records, { intervalMs = 10_000 } = {}) {
     }
 }
 
-function parseLines(text) {
-    return text
-        .split('\n')
-        .filter((line) => line.trim() !== '')
-        .flatMap((line) => {
-            try {
-                return [JSON.parse(line)]
-            } catch {
-                return []
-            }
-        })
-}
+export function createChargeStore(file, { intervalMs = 10_000 } = {}) {
+    mkdirSync(dirname(file), { recursive: true })
+    const db = new DatabaseSync(file)
+    db.exec(schema)
 
-export function createChargeStore(dir, { intervalMs = 10_000 } = {}) {
-    const fileFor = (id) => join(dir, `${id}.jsonl`)
-
-    async function ids() {
-        try {
-            return (await readdir(dir))
-                .filter((name) => name.endsWith('.jsonl'))
-                .map((name) => name.slice(0, -'.jsonl'.length))
-                .filter((id) => chargeIdPattern.test(id))
-                .sort()
-        } catch (error) {
-            if (error.code === 'ENOENT') return []
-            throw error
-        }
+    const statements = {
+        open: db.prepare('insert into charges (id, started_at, recorded_from) values (?, ?, ?)'),
+        add: db.prepare(`insert into samples (charge_id, ${sampleColumns.join(', ')}) values (?, ${sampleColumns.map(() => '?').join(', ')})`),
+        finish: db.prepare('update charges set ended_at = ? where id = ? and ended_at is null'),
+        charge: db.prepare('select id, started_at as startedAt, recorded_from as recordedFrom, ended_at as endedAt from charges where id = ?'),
+        openCharges: db.prepare('select id, started_at as startedAt, recorded_from as recordedFrom from charges where ended_at is null order by started_at desc'),
+        samples: db.prepare(`select ${sampleColumns.join(', ')} from samples where charge_id = ? order by t`),
+        lastSample: db.prepare(`select ${sampleColumns.join(', ')} from samples where charge_id = ? order by t desc limit 1`),
+        rows: db.prepare(`
+            select c.id, c.started_at as startedAt, c.recorded_from as recordedFrom, c.ended_at as endedAt, count(s.t) as samples
+            from charges c join samples s on s.charge_id = c.id
+            group by c.id
+            order by c.started_at desc
+        `),
     }
 
-    async function records(id) {
-        return parseLines(await readFile(fileFor(id), 'utf8'))
-    }
+    const plain = (row) => (row ? { ...row } : null)
 
-    async function write(id, record) {
-        await mkdir(dir, { recursive: true })
-        await appendFile(fileFor(id), `${JSON.stringify(record)}\n`)
+    return {
+        open({ id, startedAt, recordedFrom }) {
+            statements.open.run(id, startedAt, recordedFrom)
+        },
+        add(id, sample) {
+            statements.add.run(id, ...sampleColumns.map((column) => sample[column] ?? null))
+        },
+        finish(id, endedAt) {
+            statements.finish.run(endedAt, id)
+        },
+        openCharges() {
+            return statements.openCharges.all().map((row) => ({ ...row, lastSample: plain(statements.lastSample.get(row.id)) }))
+        },
+        list() {
+            return statements.rows.all().map((row) => {
+                const last = statements.lastSample.get(row.id)
+                return {
+                    id: row.id,
+                    startedAt: row.startedAt,
+                    endedAt: row.endedAt,
+                    active: row.endedAt === null,
+                    partial: isPartial(row, intervalMs),
+                    samples: row.samples,
+                    energyKwh: roundTo(last.kwh, 3),
+                    cost: roundTo(last.cost, 2),
+                    sessionSeconds: Math.round(((row.endedAt ?? last.t) - row.startedAt) / 1000),
+                }
+            })
+        },
+        detail(id) {
+            if (typeof id !== 'string') return null
+            const charge = plain(statements.charge.get(id))
+            if (!charge) return null
+            return summarizeCharge(charge, statements.samples.all(id).map(plain), { intervalMs })
+        },
+        close() {
+            db.close()
+        },
     }
-
-    async function list() {
-        const summaries = await Promise.all((await ids()).map(async (id) => summarizeCharge(id, await records(id), { intervalMs })))
-        return summaries
-            .filter(Boolean)
-            .reverse()
-            .map(({ chart, ...summary }) => summary)
-    }
-
-    async function detail(id) {
-        if (typeof id !== 'string' || !chargeIdPattern.test(id) || !(await ids()).includes(id)) return null
-        return summarizeCharge(id, await records(id), { intervalMs })
-    }
-
-    return { ids, records, write, list, detail }
 }
 
 export function createRecorder({ store, read, intervalMs = 10_000, now = Date.now, log = () => undefined }) {
@@ -187,31 +223,27 @@ export function createRecorder({ store, read, intervalMs = 10_000, now = Date.no
     let timer
     let running = false
 
-    async function open(raw, at) {
+    function open(raw, at) {
         const startedAt = at - (isNumber(raw.sessionTime) ? raw.sessionTime * 1000 : 0)
         const id = chargeIdFor(startedAt)
-        await store.write(id, { type: 'start', startedAt, recordedFrom: at })
+        store.open({ id, startedAt, recordedFrom: at })
         log(`● recording charge ${id}`)
         return { id, startedAt, sessionTime: raw.sessionTime ?? 0, lastSample: null }
     }
 
-    async function close(charge, endedAt) {
-        await store.write(charge.id, { type: 'end', endedAt })
+    function finish(charge, endedAt) {
+        store.finish(charge.id, endedAt)
         log(`● charge ${charge.id} ended`)
     }
 
-    async function resume(raw, at) {
-        const ids = await store.ids()
-        const id = ids.at(-1)
-        if (!id) return null
-        const records = await store.records(id)
-        if (records.some((record) => record.type === 'end')) return null
-        const start = records.find((record) => record.type === 'start')
-        const lastSample = records.findLast((record) => record.type === 'sample') ?? null
-        const sameCharge = start && raw.sessionStarted === 1 && Math.abs(at - raw.sessionTime * 1000 - start.startedAt) <= resumeToleranceMs
-        if (sameCharge) return { id, startedAt: start.startedAt, sessionTime: raw.sessionTime, lastSample }
-        await store.write(id, { type: 'end', endedAt: lastSample?.t ?? start?.recordedFrom ?? at })
-        return null
+    function resume(raw, at) {
+        let carried = null
+        for (const charge of store.openCharges()) {
+            const sameCharge = !carried && raw.sessionStarted === 1 && Math.abs(at - raw.sessionTime * 1000 - charge.startedAt) <= resumeToleranceMs
+            if (sameCharge) carried = { id: charge.id, startedAt: charge.startedAt, sessionTime: raw.sessionTime, lastSample: charge.lastSample }
+            else store.finish(charge.id, charge.lastSample?.t ?? charge.recordedFrom)
+        }
+        return carried
     }
 
     async function tick() {
@@ -224,23 +256,23 @@ export function createRecorder({ store, read, intervalMs = 10_000, now = Date.no
         const at = now()
         if (!resumed) {
             resumed = true
-            current = await resume(raw, at)
+            current = resume(raw, at)
         }
         if (raw.sessionStarted === 1) {
             const restarted = current && isNumber(raw.sessionTime) && raw.sessionTime + intervalMs / 1000 < current.sessionTime
             if (restarted) {
-                await close(current, at)
+                finish(current, at)
                 current = null
             }
-            if (!current) current = await open(raw, at)
+            if (!current) current = open(raw, at)
             const sample = toChargeSample(raw, at)
-            await store.write(current.id, sample)
+            store.add(current.id, sample)
             current.sessionTime = raw.sessionTime ?? current.sessionTime
             current.lastSample = sample
         } else if (current) {
             const closing = toChargeSample(raw, at)
-            if (isNumber(closing.kwh) && closing.kwh >= (current.lastSample?.kwh ?? 0)) await store.write(current.id, { ...closing, a: 0, kw: 0 })
-            await close(current, at)
+            if (isNumber(closing.kwh) && closing.kwh >= (current.lastSample?.kwh ?? 0)) store.add(current.id, { ...closing, a: 0, kw: 0 })
+            finish(current, at)
             current = null
         }
     }

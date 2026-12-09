@@ -5,11 +5,11 @@
     "description": "A local dashboard for a Grizzl-E (EVEUS) charger, read and changed through its own web API",
     "type": "module",
     "engines": {
-        "node": ">=22"
+        "node": ">=22.13"
     },
     "scripts": {
-        "start": "node --env-file=.env server.mjs",
-        "dev": "node --watch --env-file=.env server.mjs",
-        "test": "node --test"
+        "start": "node --disable-warning=ExperimentalWarning --env-file=.env server.mjs",
+        "dev": "node --watch --disable-warning=ExperimentalWarning --env-file=.env server.mjs",
+        "test": "node --disable-warning=ExperimentalWarning --test"
     }
 }

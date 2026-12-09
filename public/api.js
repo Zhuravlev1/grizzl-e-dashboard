@@ -8,8 +8,6 @@ const ServerErrors = Object.freeze({
     unauthorized: 'The charger rejected the login from .env.',
     upstream_status: 'The charger answered with an error.',
     invalid_response: 'The charger answered with something that is not JSON.',
-    locked: 'This device is locked. Unlock it to keep editing.',
-    wrong_password: "That is not the password of the charger's page.",
     cross_site: 'Changes are only accepted from this dashboard.',
     refused: 'The charger kept its old login.',
     external_limit: 'The cloud app is setting the current, so the charger would ignore this change. Change it in the app.',
