@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import { toNetworkSettings } from '../network.mjs'
+import { toNetworkSettings } from '../src/models/network.model.mjs'
 import { Locales, setLocale, t, tc } from '../public/i18n.js'
+import { LocaleDefinitions, sourceLocale } from '../public/locales/index.js'
 import {
     AdaptiveModes,
     ChargerStates,
@@ -17,7 +18,6 @@ import {
     toSessions,
     toView,
 } from '../public/model.js'
-import { uk } from '../public/uk.js'
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
 const readFixture = async (name) => JSON.parse(await read(`./fixtures/${name}`))
@@ -26,6 +26,7 @@ const snapshot = await readFixture('main.json')
 const log = await readFixture('sessions.json')
 const init = await readFixture('init.json')
 const page = await read('../public/index.html')
+const boot = await read('../public/boot.js')
 const scripts = {
     app: await read('../public/app.js'),
     model: await read('../public/model.js'),
@@ -39,6 +40,7 @@ const hasLetter = /\p{L}/u
 const hasLatin = /[A-Za-z]/
 const keptAsIs = new Set(['Grizzl-E', 'Wi-Fi', 'UA', 'EN', 'FR', 'SP', 'noPWM', 'VW', '°C'])
 const deviceIdentifiers = new Set(['manufacturer', 'model', 'serial', 'firmwareMain', 'firmwareWifi', 'firmwareChecksum', 'address', 'timeZone'])
+const translatedLocales = Object.values(Locales).filter((code) => code !== sourceLocale)
 
 function decodeEntities(text) {
     return text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&')
@@ -60,41 +62,73 @@ function translatedLiterals(source) {
     return [...new Set([...calls, ...plurals, ...tables])].filter((text) => !keptAsIs.has(text))
 }
 
-describe('Ukrainian dictionary', () => {
-    it('translates every piece of text written in the page', () => {
-        const missing = staticStrings(page).filter((text) => !Object.hasOwn(uk, text))
-        assert.deepEqual(missing, [])
+describe('locale registry', () => {
+    it('lists the same locales the boot script picks from, source language first', () => {
+        const [, listed] = /const locales = \[([^\]]*)\]/.exec(boot)
+        const bootLocales = [...listed.matchAll(/'([^']+)'/g)].map(([, code]) => code)
+        assert.deepEqual(bootLocales, [sourceLocale, ...translatedLocales])
     })
 
-    for (const { case: name, source } of [
-        { case: 'the app', source: scripts.app },
-        { case: 'the model', source: scripts.model },
-        { case: 'the editor', source: scripts.editor },
-        { case: 'the server error table', source: scripts.api },
-        { case: 'the event log', source: scripts.events },
-        { case: 'the recorded charges', source: scripts.charges },
-    ]) {
-        it(`translates every string ${name} passes to the translator`, () => {
-            const missing = translatedLiterals(source).filter((text) => !Object.hasOwn(uk, text))
-            assert.deepEqual(missing, [])
-        })
-    }
-
-    it('translates every state, reason, mode and rate name the charger can report', () => {
-        const labels = [
-            ...ChargerStates.map((state) => state.label),
-            ...LimitReasons,
-            ...ErrorReasons,
-            ...Object.values(AdaptiveModes).map((mode) => mode.label),
-            ...RateNames,
-            ...RegistrationStates,
-        ]
-        assert.deepEqual(
-            labels.filter((label) => !Object.hasOwn(uk, label)),
-            [],
-        )
+    it('gives every locale a dictionary, number and date formats the runtime knows, and its own charger language', () => {
+        const definitions = Object.values(Locales).map((code) => LocaleDefinitions[code])
+        for (const { dictionary, numberFormat, dateFormat } of definitions) {
+            assert.equal(typeof dictionary, 'object')
+            assert.deepEqual(Intl.NumberFormat.supportedLocalesOf(numberFormat), [numberFormat])
+            assert.deepEqual(Intl.DateTimeFormat.supportedLocalesOf(dateFormat), [dateFormat])
+        }
+        const chargerLanguages = definitions.map((definition) => definition.chargerLanguage).filter((code) => code !== undefined)
+        assert.equal(new Set(chargerLanguages).size, chargerLanguages.length)
     })
 })
+
+for (const code of translatedLocales) {
+    const { dictionary, numberFormat } = LocaleDefinitions[code]
+
+    describe(`${code} dictionary`, () => {
+        it('translates every piece of text written in the page', () => {
+            const missing = staticStrings(page).filter((text) => !Object.hasOwn(dictionary, text))
+            assert.deepEqual(missing, [])
+        })
+
+        for (const { case: name, source } of [
+            { case: 'the app', source: scripts.app },
+            { case: 'the model', source: scripts.model },
+            { case: 'the editor', source: scripts.editor },
+            { case: 'the server error table', source: scripts.api },
+            { case: 'the event log', source: scripts.events },
+            { case: 'the recorded charges', source: scripts.charges },
+        ]) {
+            it(`translates every string ${name} passes to the translator`, () => {
+                const missing = translatedLiterals(source).filter((text) => !Object.hasOwn(dictionary, text))
+                assert.deepEqual(missing, [])
+            })
+        }
+
+        it('translates every state, reason, mode and rate name the charger can report', () => {
+            const labels = [
+                ...ChargerStates.map((state) => state.label),
+                ...LimitReasons,
+                ...ErrorReasons,
+                ...Object.values(AdaptiveModes).map((mode) => mode.label),
+                ...RateNames,
+                ...RegistrationStates,
+            ]
+            assert.deepEqual(
+                labels.filter((label) => !Object.hasOwn(dictionary, label)),
+                [],
+            )
+        })
+
+        it('has a form for every plural category the language uses', () => {
+            const categories = new Intl.PluralRules(numberFormat).resolvedOptions().pluralCategories
+            const incomplete = Object.entries(dictionary)
+                .filter(([, forms]) => typeof forms === 'object')
+                .filter(([, forms]) => categories.some((category) => typeof forms[category] !== 'string'))
+                .map(([source]) => source)
+            assert.deepEqual(incomplete, [])
+        })
+    })
+}
 
 describe('in Ukrainian', () => {
     beforeEach(() => setLocale(Locales.Uk))

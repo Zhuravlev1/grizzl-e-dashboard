@@ -1,6 +1,6 @@
-import { BroadcastModes, stationSlots, text, WifiModes } from './network.mjs'
-
-export class InvalidWrite extends Error {}
+import { InvalidWrite } from '../errors.mjs'
+import { isNumber } from '../utils/number.mjs'
+import { BroadcastModes, stationSlots, text, WifiModes } from './network.model.mjs'
 
 export const Replies = Object.freeze({ Ok: 'ok', Empty: 'empty', Any: 'any' })
 
@@ -19,7 +19,6 @@ const maxLoginLength = 32
 const adaptiveVoltageCeiling = 220
 const adaptiveVoltageMargin = 10
 
-const isNumber = (value) => typeof value === 'number' && Number.isFinite(value)
 const flag = (value) => (typeof value === 'boolean' ? (value ? '1' : '0') : undefined)
 const integer = (min, max) => (value) => (Number.isInteger(value) && value >= min && value <= max ? String(value) : undefined)
 const scaled = (min, max, scale) => (value) => (isNumber(value) && value >= min && value <= max ? String(Math.round(value * scale)) : undefined)

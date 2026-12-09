@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { describe, it } from 'node:test'
 
-import { parseEventLog } from '../events.mjs'
+import { parseEventLog } from '../src/models/event-log.model.mjs'
 import { describeEvent, EventFilters, EventTones, toEventLog } from '../public/events.js'
 
 const header = 'TS,Src,Evt,cId,Data0,Data1,Data2,v1,v2,v3,c1,c2,c3,power,energy'

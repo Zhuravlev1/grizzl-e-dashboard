@@ -32,10 +32,21 @@ The theme switch sits in the header. The first visit follows the browser's langu
 theme until the charger answers; both are remembered in `localStorage`, and `public/boot.js` applies
 them before the page draws, so it never flashes the wrong theme or language.
 
-Ukrainian lives in `public/uk.js`, keyed by the English text it replaces. Text written in
-`index.html` is translated in place; text the code builds goes through `t()` in `public/i18n.js`.
-`test/i18n.test.mjs` fails when a string in either place has no Ukrainian entry, so a new label
-cannot ship in English only.
+Each language is one entry in `public/locales/index.js`: its dictionary, how it writes numbers and
+dates, and which of the charger's languages it stands for. English is the source language and has an
+empty dictionary. Ukrainian lives in `public/locales/uk.js`, keyed by the English text it replaces.
+Text written in `index.html` is translated in place; text the code builds goes through `t()` in
+`public/i18n.js`. `test/i18n.test.mjs` holds every registered language to the same rule: it fails
+when a string in either place has no entry, or a plural lacks a form the language uses, so a new
+label cannot ship in English only.
+
+To add a language:
+
+1. Copy `public/locales/uk.js` to, say, `public/locales/fr.js` and translate the values.
+2. Add it to `Locales` and `LocaleDefinitions` in `public/locales/index.js`, with the charger
+   language it follows (`2` is FR, `3` is SP).
+3. Add its code to the `locales` list at the top of `public/boot.js`. That script runs before the
+   modules load, so it keeps its own copy, and the test fails while the two lists differ.
 
 ## Editing
 
@@ -83,17 +94,38 @@ browser ──GET  /api/charges────────────▶ server.mj
 browser ──GET  /api/charge?id=…────────▶ server.mjs ──reads───────────────▶ data/charges.db
 ```
 
-`server.mjs` holds the login, so it never reaches the browser, and it caches answers (one second
+The server holds the login, so it never reaches the browser, and it caches answers (one second
 for status, fifteen for sessions, thirty for network settings, a minute for the event log), so
 several open tabs ask the charger only once. A write clears the cache it affects, so the next read
 shows the new value.
 
+### Layout
+
+```
+server.mjs          starts the process: reads the config, builds the app, listens
+src/
+  app.mjs           builds every layer and hands each one what it needs
+  config.mjs        the environment, read once
+  errors.mjs        the errors the layers pass up, turned into a status code in src/http
+  http/             routes, the same-origin and JSON checks, responses, static files
+  services/         what the dashboard does: status, settings, network, event log, charges, counters
+  repositories/     where data lives: the charger and its caches, the SQLite tables, .env
+  clients/          the HTTP connection to the charger
+  models/           what the data means: shapes, rules and encodings, with no I/O
+  utils/
+public/             the page
+```
+
+A request goes one way down: a route calls a service, a service calls a repository, and a repository
+calls the charger or the database. The models are plain functions every layer may use. Nothing
+reaches back up, and only `src/app.mjs` knows which class gets which.
+
 The charger serves one HTTP connection at a time and drops the one in progress when another
-arrives, so `charger.mjs` queues every request, reads and writes alike, and sends the next only
+arrives, so `src/clients/charger.client.mjs` queues every request, reads and writes alike, and sends the next only
 when the last has answered.
 
 `/init` returns every Wi-Fi password and the page password in plain text. The server never passes
-it on: `network.mjs` picks the fields the page shows and replaces each password with
+it on: `src/models/network.model.mjs` picks the fields the page shows and replaces each password with
 `passwordSet: true | false`, and only that projection is cached. The page has no login of its own,
 so anyone on the home network can open it; that is why the passwords stay on the server.
 
@@ -101,7 +133,7 @@ Writes have a few rules:
 
 - Every write needs a JSON body and a request from this page itself (`Origin` and
   `Sec-Fetch-Site`), so another site open in the same browser cannot change the charger.
-- `writes.mjs` turns each change into the exact form the charger's page posts, and refuses a value
+- `src/models/write.model.mjs` turns each change into the exact form the charger's page posts, and refuses a value
   outside what the charger accepts before anything is sent.
 - Writes go to the charger one at a time. The log names each write's endpoint and field, never its
   value.
@@ -122,7 +154,7 @@ two lines; hovering it, tapping it or the arrow keys read out the values at one 
 or a tap elsewhere puts it back to now. `public/editor.js` sends each write and runs the confirmations and the
 Network forms.
 
-The History tab reads the charger's event log while it is open, once a minute. `events.mjs` parses
+The History tab reads the charger's event log while it is open, once a minute. `src/models/event-log.model.mjs` parses
 the CSV on the server; `public/events.js` rebuilds each charging session from its start, meter
 readings and end, names each event in plain words, groups them by day and folds a run of the same
 event (Wi-Fi lost ×12) into one line. "Key events" hides the cloud chatter (heartbeats, meter
@@ -138,7 +170,7 @@ totals, and the event log has meter readings only while the cloud is connected. 
 charge details come from the cloud, which stored those readings. So the server records each charge
 itself.
 
-`charges.mjs` reads `/main` every 10 seconds (it shares the status cache, so it costs the charger no
+`src/services/charge-recorder.service.mjs` reads `/main` every 10 seconds (it shares the status cache, so it costs the charger no
 extra request while a page is open). It keeps them in SQLite, in `data/charges.db`: a `charges` row
 per charge (start, when recording began, end) and, while `sessionStarted` is 1, a `samples` row per
 reading with this computer's time, voltage, current, power, the session's kWh and cost as the charger
@@ -160,7 +192,7 @@ on the same charge; if the charge ended while it was down, it closes it at its l
 
 ### Counter reset dates
 
-The charger does not say when counter A or B was last reset, so `counters.mjs` keeps it in a
+The charger does not say when counter A or B was last reset, so `src/services/counter.service.mjs` keeps it in a
 `counter_resets` table of the same database. A reset from the dashboard is dated at once. One made
 from the app or the charger's own page is dated when the 10-second reading sees it: a counter grows
 only with the lifetime total, so `totalEnergy` minus the counter stays the same until a reset raises
@@ -203,7 +235,7 @@ stop and remote-stop rows. About 80 KB covered four months and took a second to 
 
 `/pageEvent` and `/ocppEvent` also want the field's name in a `pageEvent` header, spelled with that
 capital E, and `Content-type: application/x-www-form-urlencoded`. Node's `fetch` lowercases header
-names, so `charger.mjs` posts with `node:http`.
+names, so `src/clients/charger.client.mjs` posts with `node:http`.
 
 `/config` takes every field in one body, passwords included: `ssidName`, `ssidPassword`, the same
 with `2` and `3`, `WifiMode` (3 joins Wi-Fi, 2 is hotspot only), `mac_bind*`, `STA_MAC*`,

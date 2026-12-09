@@ -1,22 +1,19 @@
-import { uk } from './uk.js'
+import { LocaleDefinitions, Locales, sourceLocale } from './locales/index.js'
 
-export const Locales = Object.freeze({ En: 'en', Uk: 'uk' })
+export { localeForChargerLanguage, Locales } from './locales/index.js'
 
-const dictionaries = Object.freeze({ [Locales.En]: {}, [Locales.Uk]: uk })
-const numberLocales = Object.freeze({ [Locales.En]: 'en-US', [Locales.Uk]: 'uk-UA' })
-const dateLocales = Object.freeze({ [Locales.En]: 'en-GB', [Locales.Uk]: 'uk-UA' })
 const localizedAttributes = Object.freeze(['title', 'aria-label', 'placeholder'])
 const hasLetter = /\p{L}/u
 const registered = []
 
-let active = Locales.En
+let active = sourceLocale
 
 export function isLocale(value) {
     return Object.values(Locales).includes(value)
 }
 
 export function setLocale(value) {
-    active = isLocale(value) ? value : Locales.En
+    active = isLocale(value) ? value : sourceLocale
 }
 
 export function locale() {
@@ -24,11 +21,11 @@ export function locale() {
 }
 
 export function numberLocale() {
-    return numberLocales[active]
+    return LocaleDefinitions[active].numberFormat
 }
 
 export function dateLocale() {
-    return dateLocales[active]
+    return LocaleDefinitions[active].dateFormat
 }
 
 function fill(template, params) {
@@ -37,12 +34,12 @@ function fill(template, params) {
 }
 
 export function t(source, params) {
-    const translated = dictionaries[active][source]
+    const translated = LocaleDefinitions[active].dictionary[source]
     return fill(typeof translated === 'string' ? translated : source, params)
 }
 
 export function tc(count, forms, params = {}) {
-    const translated = dictionaries[active][forms.other]
+    const translated = LocaleDefinitions[active].dictionary[forms.other]
     const options = typeof translated === 'object' ? translated : forms
     const category = new Intl.PluralRules(numberLocale()).select(count)
     return fill(options[category] ?? options.other, { count, ...params })

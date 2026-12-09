@@ -4,8 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, describe, it } from 'node:test'
 
-import { chargeIdFor, createChargeStore, createRecorder, summarizeCharge, toChargeSample } from '../charges.mjs'
 import { chargeChart } from '../public/charges.js'
+import { chargeIdFor, summarizeCharge, toChargeSample } from '../src/models/charge.model.mjs'
+import { ChargeRepository } from '../src/repositories/charge.repository.mjs'
+import { openDatabase } from '../src/repositories/database.mjs'
+import { ChargeRecorder } from '../src/services/charge-recorder.service.mjs'
+import { ChargeService } from '../src/services/charge.service.mjs'
 
 const minute = 60_000
 const nightStart = Date.parse('2026-12-09T23:00:00+02:00')
@@ -86,9 +90,11 @@ describe('summarizeCharge', () => {
     })
 })
 
-describe('createRecorder', () => {
+describe('ChargeRecorder', () => {
     let dir
-    let store
+    let database
+    let chargeRepository
+    let charges
     let clock
     let feed
 
@@ -96,20 +102,22 @@ describe('createRecorder', () => {
         dir = await mkdtemp(join(tmpdir(), 'grizzl-e-charges-'))
     })
     afterEach(() => {
-        store?.close()
-        store = undefined
+        database?.close()
+        database = undefined
     })
     after(async () => {
         await rm(dir, { recursive: true, force: true })
     })
 
     function recorder() {
-        return createRecorder({ store, read: async () => ({ data: feed }), intervalMs: 10_000, now: () => clock })
+        return new ChargeRecorder({ chargeRepository, read: async () => ({ data: feed }), intervalMs: 10_000, now: () => clock })
     }
 
     function reopen(name) {
-        store?.close()
-        store = createChargeStore(join(dir, name))
+        database?.close()
+        database = openDatabase(join(dir, name))
+        chargeRepository = new ChargeRepository(database)
+        charges = new ChargeService({ chargeRepository })
     }
 
     it('records a charge from its start to its end', async () => {
@@ -118,7 +126,7 @@ describe('createRecorder', () => {
         clock = Date.parse('2026-12-09T23:40:00+02:00')
         feed = raw({ sessionStarted: 0 })
         await recording.tick()
-        assert.deepEqual(store.list(), [])
+        assert.deepEqual(charges.list(), [])
 
         feed = raw({ sessionTime: 5, sessionEnergy: 0.01 })
         clock += 10_000
@@ -130,12 +138,12 @@ describe('createRecorder', () => {
         clock += 10_000
         await recording.tick()
 
-        const [charge] = store.list()
+        const [charge] = charges.list()
         assert.equal(charge.id, chargeIdFor(Date.parse('2026-12-09T23:40:05+02:00')))
         assert.equal(charge.active, false)
         assert.equal(charge.energyKwh, 0.035)
         assert.equal(charge.cost, 0.15)
-        assert.equal(store.detail(charge.id).samples, 3)
+        assert.equal(charges.detail(charge.id).samples, 3)
     })
 
     it('starts a new charge when the charger starts a new session between two looks', async () => {
@@ -147,7 +155,7 @@ describe('createRecorder', () => {
         clock += 10_000
         feed = raw({ sessionTime: 3, sessionEnergy: 0 })
         await recording.tick()
-        const listed = store.list()
+        const listed = charges.list()
         assert.equal(listed.length, 2)
         assert.equal(listed[0].active, true)
         assert.equal(listed[1].active, false)
@@ -162,7 +170,7 @@ describe('createRecorder', () => {
         clock += 5 * minute
         feed = raw({ sessionTime: 360, sessionEnergy: 0.6 })
         await recorder().tick()
-        const listed = store.list()
+        const listed = charges.list()
         assert.equal(listed.length, 1)
         assert.equal(listed[0].samples, 2)
         assert.equal(listed[0].energyKwh, 0.6)
@@ -177,16 +185,16 @@ describe('createRecorder', () => {
         clock += 6 * 60 * minute
         feed = raw({ sessionStarted: 0 })
         await recorder().tick()
-        const [charge] = store.list()
+        const [charge] = charges.list()
         assert.equal(charge.active, false)
         assert.equal(charge.endedAt, Date.parse('2026-12-12T01:00:00+02:00'))
     })
 
     it('refuses an id that is not a recorded charge', () => {
         reopen('five.db')
-        assert.equal(store.detail('../../.env'), null)
-        assert.equal(store.detail('2026-01-01T00-00-00-000Z'), null)
-        assert.equal(store.detail(undefined), null)
+        assert.equal(charges.detail('../../.env'), null)
+        assert.equal(charges.detail('2026-01-01T00-00-00-000Z'), null)
+        assert.equal(charges.detail(undefined), null)
     })
 })
 

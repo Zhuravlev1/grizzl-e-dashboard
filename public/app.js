@@ -20,7 +20,7 @@ import {
 import { describeError, getJson } from './api.js'
 import { byId, element } from './dom.js'
 import { createEditor } from './editor.js'
-import { applyLocale, dateLocale, isLocale, locale, Locales, localizeTree, setLocale, t, tc } from './i18n.js'
+import { applyLocale, dateLocale, isLocale, locale, localeForChargerLanguage, localizeTree, setLocale, t, tc } from './i18n.js'
 
 setLocale(document.documentElement.lang)
 localizeTree(document.body)
@@ -1063,7 +1063,7 @@ function switchLocale(next) {
 
 function followChargerLanguage(raw) {
     if (typeof raw.lang !== 'number') return
-    const next = raw.lang === 0 ? Locales.Uk : Locales.En
+    const next = localeForChargerLanguage(raw.lang)
     if (next !== locale()) switchLocale(next)
 }
 

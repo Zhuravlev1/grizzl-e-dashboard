@@ -1,28 +1,69 @@
 import { request as httpRequest } from 'node:http'
 
-export class UpstreamError extends Error {
-    constructor(code, message) {
-        super(message)
-        this.code = code
-    }
-}
+import { UpstreamError } from '../errors.mjs'
 
 function basicAuthorization(user, password) {
     return `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`
 }
 
-export function createCharger({ url, user, password, timeoutMs = 3000 }) {
-    const base = new URL(url.replace(/\/+$/, ''))
-    let credentials = { user, password }
-    let line = Promise.resolve()
+export class ChargerClient {
+    #base
+    #credentials
+    #timeoutMs
+    #line = Promise.resolve()
 
-    function send(path, options) {
-        const turn = line.then(() => exchange(path, options))
-        line = turn.catch(() => undefined)
+    constructor({ url, user, password, timeoutMs = 3000 }) {
+        this.#base = new URL(url.replace(/\/+$/, ''))
+        this.#credentials = { user, password }
+        this.#timeoutMs = timeoutMs
+    }
+
+    get origin() {
+        return this.#base.origin
+    }
+
+    async read(path, options) {
+        const text = await this.#send(path, options)
+        try {
+            return JSON.parse(text)
+        } catch {
+            throw new UpstreamError('invalid_response', 'The charger answered with something that is not JSON.')
+        }
+    }
+
+    readText(path, { timeoutMs } = {}) {
+        return this.#send(path, { timeoutMs })
+    }
+
+    write({ path, body, headers }) {
+        return this.#send(path, { body, headers })
+    }
+
+    credentials() {
+        return { ...this.#credentials }
+    }
+
+    useCredentials(next) {
+        this.#credentials = { user: next.user, password: next.password }
+    }
+
+    async answersTo(login) {
+        try {
+            await this.read('/main', { login })
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    #send(path, options) {
+        const turn = this.#line.then(() => this.#exchange(path, options))
+        this.#line = turn.catch(() => undefined)
         return turn
     }
 
-    function exchange(path, { body, headers = {}, login = credentials, timeoutMs: limitMs = timeoutMs } = {}) {
+    #exchange(path, { body, headers = {}, login = this.#credentials, timeoutMs: limitMs = this.#timeoutMs } = {}) {
+        const base = this.#base
         const outgoing = { Authorization: basicAuthorization(login.user, login.password), ...headers }
         if (body !== undefined) {
             outgoing['Content-type'] = 'application/x-www-form-urlencoded'
@@ -54,33 +95,5 @@ export function createCharger({ url, user, password, timeoutMs = 3000 }) {
             outgoingRequest.on('error', () => reject(new UpstreamError('unreachable', `Cannot reach the charger at ${base.origin}.`)))
             outgoingRequest.end(body)
         })
-    }
-
-    async function read(path, options) {
-        const text = await send(path, options)
-        try {
-            return JSON.parse(text)
-        } catch {
-            throw new UpstreamError('invalid_response', 'The charger answered with something that is not JSON.')
-        }
-    }
-
-    return {
-        origin: base.origin,
-        read,
-        readText: (path, { timeoutMs: limitMs } = {}) => send(path, { timeoutMs: limitMs }),
-        write: ({ path, body, headers }) => send(path, { body, headers }),
-        credentials: () => ({ ...credentials }),
-        useCredentials(next) {
-            credentials = { user: next.user, password: next.password }
-        },
-        async answersTo(login) {
-            try {
-                await read('/main', { login })
-                return true
-            } catch {
-                return false
-            }
-        },
     }
 }

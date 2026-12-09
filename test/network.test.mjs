@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { describe, it } from 'node:test'
 
-import { toNetworkSettings } from '../network.mjs'
+import { toNetworkSettings } from '../src/models/network.model.mjs'
 import { toNetworkView } from '../public/model.js'
 
 const init = JSON.parse(await readFile(new URL('./fixtures/init.json', import.meta.url), 'utf8'))
