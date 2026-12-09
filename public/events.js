@@ -6,37 +6,37 @@ export const EventFilters = Object.freeze({ Key: 'key', All: 'all' })
 export const EventTones = Object.freeze({ Plain: 'plain', Good: 'good', Warn: 'warn', Bad: 'bad' })
 
 const PlugStatuses = Object.freeze({
-    Available: 'Ready',
-    Preparing: 'Car plugged in',
-    Charging: 'Charging',
-    SuspendedEV: 'Car paused charging',
-    SuspendedEVSE: 'Charger paused charging',
-    Finishing: 'Charge finished',
-    Reserved: 'Reserved',
-    Unavailable: 'Unavailable',
-    Faulted: 'Fault',
+    Available: 'plugStatus.ready',
+    Preparing: 'plug.pluggedIn',
+    Charging: 'common.charging',
+    SuspendedEV: 'plugStatus.carPaused',
+    SuspendedEVSE: 'plugStatus.chargerPaused',
+    Finishing: 'plugStatus.finished',
+    Reserved: 'plugStatus.reserved',
+    Unavailable: 'plugStatus.unavailable',
+    Faulted: 'plugStatus.fault',
 })
 
 const FirmwareSteps = Object.freeze({
-    Downloading: 'Downloading firmware',
-    Downloaded: 'Firmware downloaded',
-    DownloadFailed: 'Firmware download failed',
-    Installing: 'Installing firmware',
-    Installed: 'Firmware installed',
-    InstallationFailed: 'Firmware install failed',
+    Downloading: 'firmwareStep.downloading',
+    Downloaded: 'firmwareStep.downloaded',
+    DownloadFailed: 'firmwareStep.downloadFailed',
+    Installing: 'firmwareStep.installing',
+    Installed: 'firmwareStep.installed',
+    InstallationFailed: 'firmwareStep.installFailed',
 })
 
 const SessionStarts = Object.freeze({
-    app: 'Started from the app',
-    charger: 'Started at the charger',
+    app: 'events.startedFromApp',
+    charger: 'events.startedAtCharger',
 })
 
 const SessionEnds = Object.freeze({
-    app: 'Stopped from the app',
-    charger: 'Ended at the charger',
-    offline: 'Ended without a cloud connection',
-    open: 'End not logged',
-    live: 'Ongoing',
+    app: 'events.stoppedFromApp',
+    charger: 'events.endedAtCharger',
+    offline: 'events.endedOffline',
+    open: 'events.endNotLogged',
+    live: 'common.ongoing',
 })
 
 const idleEnergyWh = 5
@@ -55,8 +55,8 @@ function isNumber(value) {
 
 export function formatSpan(milliseconds) {
     const minutes = Math.round(milliseconds / 60_000)
-    if (minutes < 60) return t('{minutes} min', { minutes })
-    return t('{hours} h {minutes} min', { hours: Math.floor(minutes / 60), minutes: String(minutes % 60).padStart(2, '0') })
+    if (minutes < 60) return t('duration.minutes', { minutes })
+    return t('duration.hoursMinutes', { hours: Math.floor(minutes / 60), minutes: String(minutes % 60).padStart(2, '0') })
 }
 
 function timeOf(at) {
@@ -76,39 +76,39 @@ function noise(label, options = {}) {
 }
 
 function sessionDetail(id) {
-    return id ? t('Session {id}', { id }) : ''
+    return id ? t('events.session', { id }) : ''
 }
 
 function meterDetail(entry) {
     const parts = [
-        isNumber(entry.power) ? t('{value} kW', { value: formatNumber(entry.power, 2) }) : null,
-        isNumber(entry.amps[0]) ? t('{value} A', { value: formatNumber(entry.amps[0], 1) }) : null,
-        isNumber(entry.volts[0]) ? t('{value} V', { value: formatNumber(entry.volts[0], 0) }) : null,
-        isNumber(entry.energy) ? t('{value} kWh', { value: formatNumber(entry.energy / 1000, 2) }) : null,
+        isNumber(entry.power) ? t('units.valueKw', { value: formatNumber(entry.power, 2) }) : null,
+        isNumber(entry.amps[0]) ? t('units.valueA', { value: formatNumber(entry.amps[0], 1) }) : null,
+        isNumber(entry.volts[0]) ? t('units.valueV', { value: formatNumber(entry.volts[0], 0) }) : null,
+        isNumber(entry.energy) ? t('units.valueKwh', { value: formatNumber(entry.energy / 1000, 2) }) : null,
     ]
     return parts.filter(Boolean).join(' · ')
 }
 
 function plugStatus(entry) {
     const [status, error] = entry.data
-    const label = Object.hasOwn(PlugStatuses, status) ? t(PlugStatuses[status]) : status || t('Status unknown')
+    const label = Object.hasOwn(PlugStatuses, status) ? t(PlugStatuses[status]) : status || t('events.statusUnknown')
     const faulty = status === 'Faulted' || (error !== '' && error !== noError)
     const whole = entry.connector === '0'
-    const parts = [whole ? t('Whole charger') : '', error && error !== noError ? error : '', entry.source === 'OFF' ? t('Saved while offline') : '']
+    const parts = [whole ? t('events.wholeCharger') : '', error && error !== noError ? error : '', entry.source === 'OFF' ? t('events.savedOffline') : '']
     const tone = faulty ? EventTones.Bad : status === 'Charging' ? EventTones.Good : EventTones.Plain
     return event(label, { detail: parts.filter(Boolean).join(' · '), tone, key: faulty || !whole })
 }
 
 function chargingLimit(entry) {
     const amps = Number.parseFloat(entry.data[0])
-    if (!isNumber(amps)) return event(t('App changed the charging limit'))
-    if (amps === 0) return event(t('App paused charging'), { tone: EventTones.Warn })
-    return event(t('App set the limit to {amps} A', { amps: formatNumber(amps, 0) }))
+    if (!isNumber(amps)) return event(t('events.appChangedLimit'))
+    if (amps === 0) return event(t('events.appPaused'), { tone: EventTones.Warn })
+    return event(t('events.appSetLimit', { amps: formatNumber(amps, 0) }))
 }
 
 function firmwareStep(entry) {
     const [step] = entry.data
-    const label = Object.hasOwn(FirmwareSteps, step) ? t(FirmwareSteps[step]) : t('Firmware update: {step}', { step })
+    const label = Object.hasOwn(FirmwareSteps, step) ? t(FirmwareSteps[step]) : t('events.firmwareStep', { step })
     return event(label, { tone: failedSteps.has(step) ? EventTones.Bad : step === 'Installed' ? EventTones.Good : EventTones.Plain })
 }
 
@@ -120,70 +120,70 @@ export function describeEvent(entry) {
     const [first, , third] = entry.data
     switch (`${entry.source} ${entry.event}`) {
         case 'SYS Power on':
-            return event(t('Charger powered on'), { tone: EventTones.Warn })
+            return event(t('events.poweredOn'), { tone: EventTones.Warn })
         case 'SYS OfflineMode':
-            return event(t('Switched to offline mode'), { tone: EventTones.Warn })
+            return event(t('events.offlineMode'), { tone: EventTones.Warn })
         case 'WI Connected':
-            return event(t('Wi-Fi connected'), { detail: third ? t('{value} dBm', { value: third }) : '' })
+            return event(t('events.wifiConnected'), { detail: third ? t('units.valueDbm', { value: third }) : '' })
         case 'WI DisConnected':
-            return event(t('Wi-Fi lost'), { tone: EventTones.Warn })
+            return event(t('events.wifiLost'), { tone: EventTones.Warn })
         case 'WS Connected':
-            return event(t('Cloud connected'))
+            return event(t('events.cloudConnected'))
         case 'WS DisConnected':
-            return event(t('Cloud disconnected'), { tone: EventTones.Warn })
+            return event(t('events.cloudDisconnected'), { tone: EventTones.Warn })
         case 'WS Timeout':
-            return event(t('Cloud did not answer'), { detail: first, tone: EventTones.Warn })
+            return event(t('events.cloudNoAnswer'), { detail: first, tone: EventTones.Warn })
         case 'TX StatusNotification':
         case 'OFF StatusNotification':
             return plugStatus(entry)
         case 'RX RemoteStartTransaction':
-            return event(t('Start requested from the app'))
+            return event(t('events.startRequested'))
         case 'TX RemoteStartTransaction':
-            return answer(entry, t('Charger agreed to start'), t('Charger turned the start down'))
+            return answer(entry, t('events.startAccepted'), t('events.startRejected'))
         case 'RX StartTransaction':
-            return event(t('Session started'), { detail: sessionDetail(third), tone: EventTones.Good })
+            return event(t('events.sessionStarted'), { detail: sessionDetail(third), tone: EventTones.Good })
         case 'RX RemoteStopTransaction':
-            return event(t('Stop requested from the app'), { detail: sessionDetail(third) })
+            return event(t('events.stopRequested'), { detail: sessionDetail(third) })
         case 'TX RemoteStopTransaction':
-            return answer(entry, t('Charger agreed to stop'), t('Charger turned the stop down'))
+            return answer(entry, t('events.stopAccepted'), t('events.stopRejected'))
         case 'RX StopTransaction':
-            return event(t('Session ended'), { detail: sessionDetail(third) })
+            return event(t('events.sessionEnded'), { detail: sessionDetail(third) })
         case 'OFF StopTransaction':
-            return event(t('Session ended while offline'), { detail: sessionDetail(third), tone: EventTones.Warn })
+            return event(t('events.sessionEndedOffline'), { detail: sessionDetail(third), tone: EventTones.Warn })
         case 'RX SetChargingProfile':
             return chargingLimit(entry)
         case 'TX SetChargingProfile':
-            return answer(entry, t('Charger took the new limit'), t('Charger turned the new limit down'))
+            return answer(entry, t('events.limitAccepted'), t('events.limitRejected'))
         case 'RX ClearChargingProfile':
-            return noise(t('App cleared its limit'))
+            return noise(t('events.limitCleared'))
         case 'RX ProcessUpdateFirmware':
-            return event(t('Cloud started a firmware update'))
+            return event(t('events.firmwareUpdateStarted'))
         case 'TX FirmwareStatusNotification':
             return firmwareStep(entry)
         case 'TX MeterValues':
-            return noise(t('Meter reading'), { detail: meterDetail(entry) })
+            return noise(t('events.meterReading'), { detail: meterDetail(entry) })
         case 'TX HeartBeat':
-            return noise(t('Heartbeat to the cloud'))
+            return noise(t('events.heartbeat'))
         case 'RX HeartBeat':
-            return noise(t('Cloud answered the heartbeat'))
+            return noise(t('events.heartbeatAnswered'))
         case 'TX BootNotification':
-            return noise(t('Introduced itself to the cloud'), { detail: first })
+            return noise(t('events.bootNotification'), { detail: first })
         case 'RX BootNotification':
-            return noise(t('Cloud answered: {answer}', { answer: first || '—' }))
+            return noise(t('events.cloudAnswered', { answer: first || '—' }))
         case 'RX GetConfiguration':
-            return noise(t('Cloud read the settings'))
+            return noise(t('events.settingsRead'))
         case 'TX GetConfiguration':
-            return noise(t('Charger sent its settings'))
+            return noise(t('events.settingsSent'))
         case 'RX ChangeConfiguration':
-            return noise(t('Cloud asked to change a setting'), { detail: first })
+            return noise(t('events.settingChangeRequested'), { detail: first })
         case 'TX ChangeConfiguration':
-            return noise(first === 'Accepted' ? t('Charger changed the setting') : t('Charger kept the setting'))
+            return noise(first === 'Accepted' ? t('events.settingChanged') : t('events.settingKept'))
         case 'RX StatusNotification':
         case 'RX MeterValues':
         case 'RX FirmwareStatusNotification':
-            return noise(t('Cloud acknowledged it'))
+            return noise(t('events.acknowledged'))
         default:
-            return noise(entry.event || t('Unknown event'), {
+            return noise(entry.event || t('events.unknown'), {
                 detail: [entry.source, ...entry.data.filter(Boolean)].join(' · '),
             })
     }
@@ -229,12 +229,12 @@ function extreme(readings, read, pick) {
 }
 
 export function formatDayKey(key, now) {
-    if (key === unknownDay) return t('Before the clock was set')
+    if (key === unknownDay) return t('events.beforeClockSet')
     const today = new Date(now)
     const day = new Date(`${key}T12:00:00`)
     const daysAgo = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12) - day) / 86_400_000)
-    if (daysAgo === 0) return t('Today')
-    if (daysAgo === 1) return t('Yesterday')
+    if (daysAgo === 0) return t('time.today')
+    if (daysAgo === 1) return t('time.yesterday')
     const withYear = day.getFullYear() !== today.getFullYear()
     const formatKey = `${dateLocale()}:${withYear}`
     let format = dayFormats.get(formatKey)
@@ -247,10 +247,10 @@ export function formatDayKey(key, now) {
 
 function sessionFacts({ duration, energyWh, peakPower, lowestVoltage, live }) {
     const facts = duration ? [duration] : []
-    if (!isNumber(energyWh)) return [...facts, live ? t('No energy logged yet') : t('No energy logged')]
-    if (energyWh < idleEnergyWh) return [...facts, t('The car did not charge')]
-    if (peakPower !== '—') facts.push(t('power up to {value}', { value: peakPower }))
-    if (lowestVoltage !== '—') facts.push(t('voltage down to {value}', { value: lowestVoltage }))
+    if (!isNumber(energyWh)) return [...facts, live ? t('events.noEnergyYet') : t('events.noEnergy')]
+    if (energyWh < idleEnergyWh) return [...facts, t('events.carDidNotCharge')]
+    if (peakPower !== '—') facts.push(t('events.powerUpTo', { value: peakPower }))
+    if (lowestVoltage !== '—') facts.push(t('events.voltageDownTo', { value: lowestVoltage }))
     return facts
 }
 
@@ -261,34 +261,34 @@ function toSessionView(session, now, { live = false } = {}) {
     const endMs = live ? now : timeOf(session.endAt)
     const lastReadingAt = readings.at(-1)?.at ?? null
     const duration = startMs !== null && endMs !== null && endMs >= startMs ? formatSpan(endMs - startMs) : ''
-    const peakPower = withUnit(extreme(readings, (entry) => entry.power, Math.max), 1, 'kW')
+    const peakPower = withUnit(extreme(readings, (entry) => entry.power, Math.max), 1, 'units.valueKw')
     const lowestVoltage = withUnit(
         extreme(readings, (entry) => (entry.volts[0] > 0 ? entry.volts[0] : null), Math.min),
         0,
-        'V',
+        'units.valueV',
     )
     return {
         id: session.id,
-        day: session.startAt ? formatDayKey(session.startAt.slice(0, 10), now) : t('Time unknown'),
+        day: session.startAt ? formatDayKey(session.startAt.slice(0, 10), now) : t('time.unknown'),
         start: clockOf(session.startAt) ?? '—',
-        end: live ? t('now') : (clockOf(session.endAt) ?? '…'),
+        end: live ? t('common.nowLower') : (clockOf(session.endAt) ?? '…'),
         open: session.endedBy === null,
         live,
         duration,
         energyKwh: isNumber(energyWh) ? energyWh / 1000 : null,
         energy: isNumber(energyWh) ? formatNumber(energyWh / 1000, 2) : '—',
         peakPower,
-        peakCurrent: withUnit(extreme(readings, (entry) => entry.amps[0], Math.max), 0, 'A'),
+        peakCurrent: withUnit(extreme(readings, (entry) => entry.amps[0], Math.max), 0, 'units.valueA'),
         lowestVoltage,
         facts: sessionFacts({ duration, energyWh, peakPower, lowestVoltage, live }),
-        lastReading: session.endedBy === 'offline' && lastReadingAt ? t('energy as of {time}', { time: clockOf(lastReadingAt) }) : '',
-        startedBy: session.startedBy ? t(SessionStarts[session.startedBy]) : t('Start not logged'),
+        lastReading: session.endedBy === 'offline' && lastReadingAt ? t('events.energyAsOf', { time: clockOf(lastReadingAt) }) : '',
+        startedBy: session.startedBy ? t(SessionStarts[session.startedBy]) : t('events.startNotLogged'),
         endedBy: t(SessionEnds[live ? 'live' : (session.endedBy ?? 'open')]),
     }
 }
 
-function withUnit(value, digits, unit) {
-    return isNumber(value) ? t(`{value} ${unit}`, { value: formatNumber(value, digits) }) : '—'
+function withUnit(value, digits, template) {
+    return isNumber(value) ? t(template, { value: formatNumber(value, digits) }) : '—'
 }
 
 function dayKeys(rows) {
@@ -349,7 +349,7 @@ function coveredPeriod(rows, now) {
     const known = rows.map((entry) => entry.at).filter(Boolean)
     if (known.length === 0) return ''
     const [from, to] = [known.reduce((low, at) => (at < low ? at : low)), known.reduce((high, at) => (at > high ? at : high))]
-    return t('{from} – {to}', { from: formatDayKey(from.slice(0, 10), now), to: formatDayKey(to.slice(0, 10), now) })
+    return t('time.range', { from: formatDayKey(from.slice(0, 10), now), to: formatDayKey(to.slice(0, 10), now) })
 }
 
 function toPage(days, page, pageSize) {
@@ -383,7 +383,7 @@ export function toEventLog(rows, { filter = EventFilters.Key, now = Date.now(), 
     entries.forEach((entry, index) => {
         const atMs = timeOf(entry.at)
         if (atMs !== null && latestMs !== null && latestMs - atMs > clockJumpMs) {
-            add(keys[index], { ...event(t('Charger clock moved back by {span}', { span: formatSpan(latestMs - atMs) }), { tone: EventTones.Warn }), at: entry.at })
+            add(keys[index], { ...event(t('events.clockMovedBack', { span: formatSpan(latestMs - atMs) }), { tone: EventTones.Warn }), at: entry.at })
         }
         if (atMs !== null) latestMs = atMs
         const description = describeEvent(entry)

@@ -185,10 +185,10 @@ describe('splitWindow', () => {
 
 describe('signalStrength', () => {
     const readings = [
-        { case: 'a strong signal', rssi: -50, expected: { bars: 4, label: 'Excellent' } },
-        { case: 'the signal the charger has now', rssi: -81, expected: { bars: 1, label: 'Weak' } },
-        { case: 'a barely-there signal', rssi: -92, expected: { bars: 0, label: 'Very weak' } },
-        { case: 'a missing reading', rssi: undefined, expected: { bars: 0, label: 'Unknown' } },
+        { case: 'a strong signal', rssi: -50, expected: { bars: 4, label: 'signal.excellent' } },
+        { case: 'the signal the charger has now', rssi: -81, expected: { bars: 1, label: 'signal.weak' } },
+        { case: 'a barely-there signal', rssi: -92, expected: { bars: 0, label: 'signal.veryWeak' } },
+        { case: 'a missing reading', rssi: undefined, expected: { bars: 0, label: 'signal.unknown' } },
     ]
 
     for (const { case: name, rssi, expected } of readings) {

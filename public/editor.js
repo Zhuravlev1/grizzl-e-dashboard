@@ -14,28 +14,26 @@ const BroadcastAlwaysOff = 2
 
 const ActionPrompts = Object.freeze({
     chargeNow: () => ({
-        title: t('Turn off every limit and schedule?'),
-        text: t('Charging is switched back on, and the time, energy and cost limits, both schedules, Charge now and For one charge only all switch off.'),
-        confirm: t('Turn them off'),
+        title: t('confirm.chargeNowTitle'),
+        text: t('confirm.chargeNowText'),
+        confirm: t('confirm.chargeNowAction'),
     }),
-    resetCounterA: () => ({ title: t('Reset counter A?'), text: t('Its energy and cost go back to zero. This cannot be undone.'), confirm: t('Reset') }),
-    resetCounterB: () => ({ title: t('Reset counter B?'), text: t('Its energy and cost go back to zero. This cannot be undone.'), confirm: t('Reset') }),
+    resetCounterA: () => ({ title: t('confirm.resetCounterATitle'), text: t('confirm.resetCounterText'), confirm: t('common.reset') }),
+    resetCounterB: () => ({ title: t('confirm.resetCounterBTitle'), text: t('confirm.resetCounterText'), confirm: t('common.reset') }),
     factoryReset: () => ({
-        title: t('Factory reset the charger?'),
-        text: t(
-            "It forgets every setting, including its Wi-Fi and this page's login, and comes back on its own hotspot. This dashboard cannot reach it until it joins your Wi-Fi again.",
-        ),
-        confirm: t('Factory reset'),
+        title: t('confirm.factoryResetTitle'),
+        text: t('confirm.factoryResetText'),
+        confirm: t('options.factoryReset'),
         danger: true,
     }),
 })
 
 const ActionResults = Object.freeze({
-    syncClock: () => t('The charger clock now follows this device.'),
-    chargeNow: () => t('Limits and schedules are off.'),
-    resetCounterA: () => t('Counter A is back to zero.'),
-    resetCounterB: () => t('Counter B is back to zero.'),
-    factoryReset: () => t('The charger is resetting to factory settings.'),
+    syncClock: () => t('notice.clockSynced'),
+    chargeNow: () => t('notice.limitsOff'),
+    resetCounterA: () => t('notice.counterAReset'),
+    resetCounterB: () => t('notice.counterBReset'),
+    factoryReset: () => t('notice.factoryReset'),
 })
 
 export function createEditor({ refreshStatus, refreshNetwork, networkSettings }) {
@@ -76,7 +74,7 @@ export function createEditor({ refreshStatus, refreshNetwork, networkSettings })
     }
 
     function showFailure(error) {
-        showToast(t('Not saved. {reason}', { reason: describeError(error) }), 'error')
+        showToast(t('save.failed', { reason: describeError(error) }), 'error')
     }
 
     function hold(shown) {
@@ -125,7 +123,7 @@ export function createEditor({ refreshStatus, refreshNetwork, networkSettings })
         hold(write.shown)
         try {
             await sendJson('/api/settings', { body: { name: write.name, value: write.value } })
-            showToast(t('Saved'), 'ok')
+            showToast(t('save.saved'), 'ok')
         } catch (error) {
             release(write.shown)
             showFailure(error)
@@ -224,7 +222,7 @@ export function createEditor({ refreshStatus, refreshNetwork, networkSettings })
         netField('netmask').required = usesStaticIp
         const firstName = slotField(slotCards()[0], 'name')
         if (netField('stationEnabled').checked && slotCards().every((card) => slotField(card, 'name').value === '')) {
-            return reportProblem(firstName, t('Name at least one Wi-Fi network to connect to.'))
+            return reportProblem(firstName, t('network.needOneNetwork'))
         }
         return reportFirstInvalid('station')
     }
@@ -232,7 +230,7 @@ export function createEditor({ refreshStatus, refreshNetwork, networkSettings })
     function checkRepeat(passwordKey, repeatKey) {
         const password = netField(passwordKey)
         const repeat = netField(repeatKey)
-        if (password.value !== repeat.value) return reportProblem(repeat, t('The two passwords do not match.'))
+        if (password.value !== repeat.value) return reportProblem(repeat, t('network.passwordsDiffer'))
         return true
     }
 
@@ -243,18 +241,18 @@ export function createEditor({ refreshStatus, refreshNetwork, networkSettings })
     function checkPageAccess() {
         if (!reportFirstInvalid('pageAccess') || !checkRepeat('pagePassword', 'pagePasswordRepeat')) return false
         if (netField('username').value.trim() === '' && netField('pagePassword').value !== '') {
-            return reportProblem(netField('username'), t('A password needs a username.'))
+            return reportProblem(netField('username'), t('network.passwordNeedsUsername'))
         }
         return true
     }
 
     function stationPrompt() {
         const hotspotOff = networkSettings()?.hotspot.broadcast === BroadcastAlwaysOff
-        const warning = hotspotOff ? ` ${t('Its hotspot is set to always off, so a mistake here could leave it unreachable.')}` : ''
+        const warning = hotspotOff ? ` ${t('confirm.saveWifiHotspotOff')}` : ''
         return {
-            title: t('Save Wi-Fi settings?'),
-            text: `${t('The charger restarts to apply them and is offline for about a minute. If a name or password is wrong it cannot join your network: reach it through its own hotspot to fix it.')}${warning}`,
-            confirm: t('Save and restart'),
+            title: t('confirm.saveWifiTitle'),
+            text: `${t('confirm.saveWifiText')}${warning}`,
+            confirm: t('confirm.saveAndRestart'),
             danger: hotspotOff,
         }
     }
@@ -262,31 +260,31 @@ export function createEditor({ refreshStatus, refreshNetwork, networkSettings })
     function hotspotPrompt(change) {
         const saved = networkSettings()?.hotspot
         if (change.password === null && change.name === saved?.name) return null
-        return { title: t('Save hotspot settings?'), text: t('The charger restarts to apply a new hotspot name or password.'), confirm: t('Save and restart') }
+        return { title: t('confirm.saveHotspotTitle'), text: t('confirm.saveHotspotText'), confirm: t('confirm.saveAndRestart') }
     }
 
     function pageAccessPrompt(change) {
         if (change.username === '') {
             return {
-                title: t('Remove the page login?'),
-                text: t("Anyone on your network could then open the charger's page and change it."),
-                confirm: t('Remove the login'),
+                title: t('confirm.removeLoginTitle'),
+                text: t('confirm.removeLoginText'),
+                confirm: t('confirm.removeLoginAction'),
                 danger: true,
             }
         }
         return {
-            title: t('Change the page login?'),
-            text: t('The charger switches to the new login, and this dashboard saves it to its .env file so it keeps working. Checking it can take up to a minute.'),
-            confirm: t('Change the login'),
+            title: t('confirm.changeLoginTitle'),
+            text: t('confirm.changeLoginText'),
+            confirm: t('confirm.changeLoginAction'),
         }
     }
 
     function savedMessage(section, result) {
         if (section === 'station') {
-            return result.confirmed ? t('Saved. The charger is restarting to join the new Wi-Fi.') : t('Sent. The charger went quiet, which usually means it is restarting to apply it.')
+            return result.confirmed ? t('notice.wifiSaved') : t('notice.sentUnconfirmed')
         }
-        if (section === 'hotspot') return result.restarting ? t('Saved. The charger is restarting to apply the new hotspot.') : t('Saved')
-        return result.persisted ? t('Saved. The dashboard now uses the new login.') : t('Saved. Put the new login in .env before the dashboard restarts.')
+        if (section === 'hotspot') return result.restarting ? t('notice.hotspotSaved') : t('save.saved')
+        return result.persisted ? t('notice.loginSaved') : t('notice.loginNotPersisted')
     }
 
     const Sections = Object.freeze({
@@ -334,7 +332,7 @@ export function createEditor({ refreshStatus, refreshNetwork, networkSettings })
         state.saving = name
         updateSaveButtons()
         button.setAttribute('aria-busy', 'true')
-        showToast(t('Saving…'), 'busy', { sticky: true })
+        showToast(t('save.saving'), 'busy', { sticky: true })
         try {
             const result = await sendJson(section.path, { body: change, timeoutMs: saveTimeoutMs })
             clearPasswords(name)
@@ -353,7 +351,7 @@ export function createEditor({ refreshStatus, refreshNetwork, networkSettings })
     function markSlotNamed(card) {
         const named = slotField(card, 'name').value !== ''
         card.dataset.empty = String(!named)
-        card.querySelector('[data-slot="state"]').textContent = named ? '' : t('Not set')
+        card.querySelector('[data-slot="state"]').textContent = named ? '' : t('common.notSet')
     }
 
     function useScanned(slotIndex, name) {
@@ -382,21 +380,21 @@ export function createEditor({ refreshStatus, refreshNetwork, networkSettings })
             const uses = Array.from({ length: slots }, (_, index) => {
                 const button = element('button', 'scan-use', String(index + 1))
                 button.type = 'button'
-                button.title = t('Use for Wi-Fi {slot}', { slot: index + 1 })
+                button.title = t('network.useForSlot', { slot: index + 1 })
                 button.setAttribute('aria-label', `${button.title}: ${entry.name}`)
                 button.addEventListener('click', () => useScanned(index, entry.name))
                 return button
             })
             return element('li', 'scan-row', [bars, element('span', 'scan-name', entry.name), element('span', 'scan-signal', entry.signal), element('span', 'scan-uses', uses)])
         })
-        const title = networks.length > 0 ? t('Networks nearby. Pick a slot to put one in.') : t('No networks found nearby.')
+        const title = networks.length > 0 ? t('network.scanFound') : t('network.scanEmpty')
         dom.scanResults.replaceChildren(element('p', 'scan-title', title), element('ul', 'scan-list', rows))
         dom.scanResults.hidden = false
     }
 
     async function scan() {
         dom.scanButton.setAttribute('aria-busy', 'true')
-        dom.scanResults.replaceChildren(element('p', 'scan-title', t('Looking for networks…')))
+        dom.scanResults.replaceChildren(element('p', 'scan-title', t('network.scanning')))
         dom.scanResults.hidden = false
         try {
             state.scanned = (await sendJson('/api/network/scan', { body: {}, timeoutMs: scanTimeoutMs })).networks
@@ -422,7 +420,7 @@ export function createEditor({ refreshStatus, refreshNetwork, networkSettings })
     }
 
     function refreshTexts() {
-        fillSelect(dom.minVoltageSelect, minVoltageSteps.map((value) => ({ value: String(value), label: t('{value} V', { value }) })))
+        fillSelect(dom.minVoltageSelect, minVoltageSteps.map((value) => ({ value: String(value), label: t('units.valueV', { value }) })))
         renderScan()
     }
 

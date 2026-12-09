@@ -33,16 +33,28 @@ theme until the charger answers; both are remembered in `localStorage`, and `pub
 them before the page draws, so it never flashes the wrong theme or language.
 
 Each language is one entry in `public/locales/index.js`: its dictionary, how it writes numbers and
-dates, and which of the charger's languages it stands for. English is the source language and has an
-empty dictionary. Ukrainian lives in `public/locales/uk.js`, keyed by the English text it replaces.
-Text written in `index.html` is translated in place; text the code builds goes through `t()` in
-`public/i18n.js`. `test/i18n.test.mjs` holds every registered language to the same rule: it fails
-when a string in either place has no entry, or a plural lacks a form the language uses, so a new
-label cannot ship in English only.
+dates, and which of the charger's languages it stands for. The dictionaries sit side by side, one
+file per language, `public/locales/en.js` and `public/locales/uk.js`, and hold the same ids:
+`'tabs.home': 'Home'` in one, `'tabs.home': 'Головна'` in the other. A text that counts something
+holds one form per plural category instead of a single string.
+
+Nothing else holds text. The code asks for it by id, `t('tabs.home')` or `tc('sessions.count', 3)`
+from `public/i18n.js`. `index.html` is written in English, so the page reads right before any
+script runs, and each element names the id of its text in `data-i18n`, or in `data-i18n-title`,
+`data-i18n-aria-label` and `data-i18n-placeholder` for those attributes. English is the source
+language: an id a language lacks falls back to it.
+
+`test/i18n.test.mjs` keeps the three in step. It fails when the page or the code names an id that
+`en.js` does not have, when `en.js` has one nothing uses, when the English in `index.html` differs
+from `en.js`, and when a language misses an id, a value the text is filled with, or a plural form
+it uses, so a new label cannot ship in English only.
+
+To add a text, give it an id in `en.js` and in every other dictionary, then use the id.
 
 To add a language:
 
-1. Copy `public/locales/uk.js` to, say, `public/locales/fr.js` and translate the values.
+1. Copy `public/locales/en.js` to, say, `public/locales/fr.js`, rename the export and translate the
+   values.
 2. Add it to `Locales` and `LocaleDefinitions` in `public/locales/index.js`, with the charger
    language it follows (`2` is FR, `3` is SP).
 3. Add its code to the `locales` list at the top of `public/boot.js`. That script runs before the

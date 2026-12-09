@@ -3,15 +3,15 @@ import { formatDayKey, formatSpan } from './events.js'
 import { currency, formatNumber, RateNames } from './model.js'
 
 export const ChargeSeries = Object.freeze({
-    current: { unit: 'A', digits: 1, lines: [{ read: (point) => point.a }] },
-    power: { unit: 'kW', digits: 2, lines: [{ read: (point) => point.kw }] },
-    voltage: { unit: 'V', digits: 0, lines: [{ read: (point) => point.v }] },
+    current: { unit: 'units.a', digits: 1, lines: [{ read: (point) => point.a }] },
+    power: { unit: 'units.kw', digits: 2, lines: [{ read: (point) => point.kw }] },
+    voltage: { unit: 'units.v', digits: 0, lines: [{ read: (point) => point.v }] },
     temperature: {
-        unit: '°C',
+        unit: 'units.celsius',
         digits: 0,
         lines: [
-            { label: 'Relay', read: (point) => point.relay },
-            { label: 'Plug', read: (point) => point.plug },
+            { label: 'common.relay', read: (point) => point.relay },
+            { label: 'common.plug', read: (point) => point.plug },
         ],
     },
 })
@@ -42,9 +42,9 @@ function amount(value, digits, unit) {
 }
 
 function rateLabel(entry) {
-    if (entry.rate === null) return t('Before recording')
+    if (entry.rate === null) return t('charges.beforeRecording')
     const name = t(RateNames[entry.rate])
-    return isNumber(entry.price) ? t('{name} · {price} {currency}/kWh', { name, price: formatNumber(entry.price, 2), currency }) : name
+    return isNumber(entry.price) ? t('charges.rateLine', { name, price: formatNumber(entry.price, 2), currency }) : name
 }
 
 export function toChargeRow(charge, now = Date.now()) {
@@ -52,7 +52,7 @@ export function toChargeRow(charge, now = Date.now()) {
         id: charge.id,
         active: charge.active,
         day: formatDayKey(dayKeyOf(charge.startedAt), now),
-        window: `${clockOf(charge.startedAt)} → ${charge.active ? t('now') : clockOf(charge.endedAt)}`,
+        window: `${clockOf(charge.startedAt)} → ${charge.active ? t('common.nowLower') : clockOf(charge.endedAt)}`,
         energy: isNumber(charge.energyKwh) ? formatNumber(charge.energyKwh, 2) : '—',
         cost: isNumber(charge.cost) ? `${formatNumber(charge.cost, 2)} ${currency}` : '—',
         duration: formatSpan(charge.sessionSeconds * 1000),
@@ -66,34 +66,32 @@ export function toChargeDetail(charge, now = Date.now()) {
         window: row.window,
         groups: [
             [
-                { label: t('Energy'), ...amount(charge.energyKwh, 2, t('kWh')) },
-                { label: t('Cost'), ...amount(charge.cost, 2, currency) },
+                { label: t('common.energy'), ...amount(charge.energyKwh, 2, t('units.kwh')) },
+                { label: t('common.cost'), ...amount(charge.cost, 2, currency) },
             ],
             [
-                { label: t('Average current'), ...amount(charge.averageCurrent, 2, t('A')) },
-                { label: t('Peak power'), ...amount(charge.maxPower, 2, t('kW')) },
-                { label: t('Highest temperature'), ...amount(charge.maxTemperature, 0, '°C') },
+                { label: t('charges.averageCurrent'), ...amount(charge.averageCurrent, 2, t('units.a')) },
+                { label: t('charges.peakPower'), ...amount(charge.maxPower, 2, t('units.kw')) },
+                { label: t('charges.highestTemperature'), ...amount(charge.maxTemperature, 0, t('units.celsius')) },
             ],
             [
-                { label: t('Lowest voltage'), ...amount(charge.minVoltage, 0, t('V')) },
-                { label: t('Highest voltage'), ...amount(charge.maxVoltage, 0, t('V')) },
-                { label: t('Average voltage'), ...amount(charge.averageVoltage, 1, t('V')) },
+                { label: t('charges.lowestVoltage'), ...amount(charge.minVoltage, 0, t('units.v')) },
+                { label: t('charges.highestVoltage'), ...amount(charge.maxVoltage, 0, t('units.v')) },
+                { label: t('charges.averageVoltage'), ...amount(charge.averageVoltage, 1, t('units.v')) },
             ],
             [
-                { label: t('Started'), value: clockOf(charge.startedAt), unit: '' },
-                { label: t('Ended'), value: charge.active ? t('Ongoing') : clockOf(charge.endedAt), unit: '' },
-                { label: t('Plugged in for'), value: formatSpan(charge.sessionSeconds * 1000), unit: '' },
-                { label: t('Charging for'), value: formatSpan(charge.chargingSeconds * 1000), unit: '' },
+                { label: t('common.started'), value: clockOf(charge.startedAt), unit: '' },
+                { label: t('charges.ended'), value: charge.active ? t('common.ongoing') : clockOf(charge.endedAt), unit: '' },
+                { label: t('charges.pluggedInFor'), value: formatSpan(charge.sessionSeconds * 1000), unit: '' },
+                { label: t('charges.chargingFor'), value: formatSpan(charge.chargingSeconds * 1000), unit: '' },
             ],
         ],
         rates: charge.byRate.map((entry) => ({
             label: rateLabel(entry),
-            energy: t('{value} kWh', { value: formatNumber(entry.kwh, 2) }),
+            energy: t('units.valueKwh', { value: formatNumber(entry.kwh, 2) }),
             cost: `${formatNumber(entry.cost, 2)} ${currency}`,
         })),
-        note: charge.partial
-            ? t('The dashboard began recording {span} into this charge, so what came before is one sum.', { span: formatSpan(charge.recordedFrom - charge.startedAt) })
-            : '',
+        note: charge.partial ? t('charges.partialNote', { span: formatSpan(charge.recordedFrom - charge.startedAt) }) : '',
     }
 }
 

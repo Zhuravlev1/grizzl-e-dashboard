@@ -37,14 +37,14 @@ const adaptiveVoltageCeiling = 220
 const localeStorageKey = 'grizzl-e.locale'
 const themeStorageKey = 'grizzl-e.theme'
 const Themes = Object.freeze({ Auto: 'auto', Light: 'light', Dark: 'dark' })
-const ThemeLabels = Object.freeze({ [Themes.Auto]: 'Auto', [Themes.Light]: 'Light', [Themes.Dark]: 'Dark' })
+const ThemeLabels = Object.freeze({ [Themes.Auto]: 'common.auto', [Themes.Light]: 'theme.light', [Themes.Dark]: 'theme.dark' })
 const themeCycle = Object.freeze([Themes.Auto, Themes.Light, Themes.Dark])
 const Tabs = Object.freeze({
-    home: { title: 'Home', sub: 'Live status, this session and recent charging' },
-    schedule: { title: 'Schedule', sub: 'Charging windows, rates, session limits and the clock' },
-    history: { title: 'History', sub: "Sessions and events from the charger's own log" },
-    network: { title: 'Network', sub: 'Wi-Fi networks, the charger hotspot and page access' },
-    advanced: { title: 'Advanced', sub: 'Adaptive mode, charger options, cloud and device' },
+    home: { title: 'tabs.home', sub: 'tabs.homeSummary' },
+    schedule: { title: 'tabs.schedule', sub: 'tabs.scheduleSummary' },
+    history: { title: 'tabs.history', sub: 'tabs.historySummary' },
+    network: { title: 'tabs.network', sub: 'tabs.networkSummary' },
+    advanced: { title: 'tabs.advanced', sub: 'tabs.advancedSummary' },
 })
 const defaultTab = 'home'
 const stateLetterSpacingEms = 0.01
@@ -65,17 +65,17 @@ const niceFactors = [1, 2, 2.5, 5, 10]
 const chartTipFlipAt = 0.55
 
 const ChartSeries = Object.freeze({
-    power: { unit: 'kW', digits: 2, fromZero: true, minimumSpan: 1, lines: [{ read: (sample) => sample.power }] },
-    current: { unit: 'A', digits: 1, fromZero: true, minimumSpan: 8, lines: [{ read: (sample) => sample.current }] },
-    voltage: { unit: 'V', digits: 0, fromZero: false, minimumSpan: 8, lines: [{ read: (sample) => sample.voltage }] },
+    power: { unit: 'units.kw', digits: 2, fromZero: true, minimumSpan: 1, lines: [{ read: (sample) => sample.power }] },
+    current: { unit: 'units.a', digits: 1, fromZero: true, minimumSpan: 8, lines: [{ read: (sample) => sample.current }] },
+    voltage: { unit: 'units.v', digits: 0, fromZero: false, minimumSpan: 8, lines: [{ read: (sample) => sample.voltage }] },
     temperature: {
-        unit: '°C',
+        unit: 'units.celsius',
         digits: 0,
         fromZero: false,
         minimumSpan: 10,
         lines: [
-            { label: 'Relay', read: (sample) => sample.relayTemp },
-            { label: 'Plug', read: (sample) => sample.plugTemp },
+            { label: 'common.relay', read: (sample) => sample.relayTemp },
+            { label: 'common.plug', read: (sample) => sample.plugTemp },
         ],
     },
 })
@@ -291,7 +291,7 @@ function fillCurrentSelect(select, view) {
     select.dataset.choices = key
     select.replaceChildren(
         ...choices.map((value) => {
-            const option = element('option', undefined, t('{value} A', { value }))
+            const option = element('option', undefined, t('units.valueA', { value }))
             option.value = String(value)
             return option
         }),
@@ -352,7 +352,7 @@ function render(view) {
     dom.firmwareWarning.hidden = !view.firmwareUnverified
     dom.currentRange.disabled = view.externalLimit
     dom.externalLimitNote.hidden = !view.externalLimit
-    dom.externalLimitNote.textContent = t('The cloud app is setting the current to {amps} A, and the charger ignores a change made here. Change it in the app.', {
+    dom.externalLimitNote.textContent = t('controls.externalLimitNote', {
         amps: view.text.limit,
     })
     dom.firmwareCheck.dataset.tone = view.firmwareUnverified ? 'warn' : ''
@@ -375,7 +375,7 @@ function renderAdaptive() {
     const floor = adaptiveVoltageFloor(chosenMinimum > 0 ? chosenMinimum : live.raw?.minVoltage)
     dom.adaptiveVoltageInput.min = String(floor)
     dom.adaptiveVoltageInput.max = String(adaptiveVoltageCeiling)
-    dom.adaptiveVoltageRange.textContent = t('Lowers the current below this voltage. {min}–{max} V, at least 10 V above the minimum voltage.', {
+    dom.adaptiveVoltageRange.textContent = t('adaptive.thresholdHint', {
         min: floor,
         max: adaptiveVoltageCeiling,
     })
@@ -388,10 +388,7 @@ function renderClockDrift(raw, view) {
     dom.clockDriftTab.hidden = !drift
     dom.scheduleDot.hidden = !drift && !view.clockUnavailable
     if (!drift) return
-    dom.clockDrift.textContent = t(
-        "The charger's clock is {drift}: it reads {clock} and is set to {zone}. Schedules, rates and session start times all follow that clock.",
-        { drift, clock: view.text.clock, zone: view.text.timeZone },
-    )
+    dom.clockDrift.textContent = t('clock.driftDetail', { drift, clock: view.text.clock, zone: view.text.timeZone })
     dom.clockDriftShort.textContent = `· ${drift}`
     dom.clockDriftTab.textContent = `· ${drift}`
 }
@@ -448,9 +445,9 @@ function band(window, from, to, labelled) {
     node.style.left = `${(from / minutesPerDay) * 100}%`
     node.style.width = `${((to - from) / minutesPerDay) * 100}%`
     const parts = [window.name]
-    if (window.value) parts.push(t('{value} ₴/kWh', { value: window.value }))
+    if (window.value) parts.push(t('units.valueCurrencyPerKwh', { value: window.value }))
     parts.push(`${formatClock(window.start)}–${formatClock(window.stop)}`)
-    if (!window.enabled) parts.push(t('off'))
+    if (!window.enabled) parts.push(t('common.offLower'))
     node.title = parts.join(' · ')
     return node
 }
@@ -474,7 +471,7 @@ function renderTimeline(timeline) {
     if (key === live.timelineKey) return
     live.timelineKey = key
     fillTrack(dom.timelineRates, timeline.rates)
-    fillTrack(dom.timelineSchedules, timeline.schedules, t('No schedule windows set'))
+    fillTrack(dom.timelineSchedules, timeline.schedules, t('schedule.noWindows'))
 }
 
 function chartSegments(samples) {
@@ -652,11 +649,11 @@ function sessionRow(session) {
     const bar = element('div', 'session-bar', [element('i')])
     bar.firstChild.style.setProperty('--share', String(session.share))
     const when = [element('span', 'session-date', session.date), element('span', 'session-time', session.time)]
-    if (session.live) when.push(element('span', 'session-live', t('Now')))
+    if (session.live) when.push(element('span', 'session-live', t('common.now')))
     const row = element('li', 'session-row', [
         element('div', 'session-when', when),
         bar,
-        element('div', 'session-energy', [session.energy, element('small', undefined, t('kWh'))]),
+        element('div', 'session-energy', [session.energy, element('small', undefined, t('units.kwh'))]),
         element('div', 'session-duration', session.duration),
         element('div', 'session-cost', [session.cost, element('small', undefined, currency)]),
     ])
@@ -667,17 +664,17 @@ function sessionRow(session) {
 function renderSessions(sessions) {
     dom.sessionList.replaceChildren(...sessions.map(sessionRow))
     dom.sessionsEmpty.hidden = sessions.length > 0
-    dom.sessionsEmpty.textContent = t('The charger has no sessions recorded yet.')
+    dom.sessionsEmpty.textContent = t('sessions.empty')
     const summary = summarizeSessions(sessions)
-    const count = tc(summary.count, { one: '{count} session', other: '{count} sessions' })
-    dom.sessionsSummary.textContent = sessions.length > 0 ? `${count} · ${t('{value} kWh', { value: summary.energy })} · ${summary.cost} ${currency}` : ''
+    const count = tc('sessions.count', summary.count)
+    dom.sessionsSummary.textContent = sessions.length > 0 ? `${count} · ${t('units.valueKwh', { value: summary.energy })} · ${summary.cost} ${currency}` : ''
 }
 
 function renderSessionLog() {
     if (live.sessionLog) renderSessions(toSessions(live.sessionLog, { liveStart: liveSessionStart(live.raw) }))
     else if (live.sessionsError) {
         dom.sessionsEmpty.hidden = false
-        dom.sessionsEmpty.textContent = t('Could not load sessions. {reason}', { reason: describeError(live.sessionsError) })
+        dom.sessionsEmpty.textContent = t('sessions.loadFailed', { reason: describeError(live.sessionsError) })
     }
 }
 
@@ -698,7 +695,7 @@ function historySessionRow(session) {
         element('span', 'session-date', session.day),
         element('span', 'session-time', `${session.start} → ${session.end}`),
     ])
-    const energy = element('div', 'history-session-energy', session.energyKwh !== null ? [session.energy, element('small', undefined, t('kWh'))] : [])
+    const energy = element('div', 'history-session-energy', session.energyKwh !== null ? [session.energy, element('small', undefined, t('units.kwh'))] : [])
     const facts = element('p', 'history-session-facts', session.facts.map((fact) => element('span', undefined, fact)))
     const how = element('p', 'history-session-how', [session.startedBy, session.endedBy, session.lastReading].filter(Boolean).join(' · '))
     const row = element('li', 'history-session', [when, energy, facts, how])
@@ -708,7 +705,7 @@ function historySessionRow(session) {
 
 function historyEventRow(item) {
     const time = element('span', 'history-event-time', item.until ? `${item.time}–${item.until}` : item.time)
-    if (!item.timeKnown) time.title = t('Logged before the charger knew the time')
+    if (!item.timeKnown) time.title = t('history.beforeClock')
     const text = element('span', 'history-event-text', [element('span', 'history-event-label', item.label)])
     if (item.count > 1) text.append(element('span', 'history-event-count', `×${item.count}`))
     if (item.detail) text.append(element('span', 'history-event-detail', item.detail))
@@ -718,7 +715,7 @@ function historyEventRow(item) {
 }
 
 function historyDay(day) {
-    const heading = element('h3', 'history-day-label', [day.label, element('small', undefined, tc(day.events, { one: '{count} event', other: '{count} events' }))])
+    const heading = element('h3', 'history-day-label', [day.label, element('small', undefined, tc('history.eventCount', day.events))])
     return element('section', 'history-day', [heading, element('ol', 'history-event-list', day.items.map(historyEventRow))])
 }
 
@@ -729,8 +726,8 @@ function renderHistory() {
 
     if (!live.eventRows) {
         dom.historyPeriod.textContent = live.eventsError
-            ? t('Could not read the event log. {reason}', { reason: describeError(live.eventsError) })
-            : t("Reading the charger's event log…")
+            ? t('history.loadFailed', { reason: describeError(live.eventsError) })
+            : t('history.loading')
         dom.historyFetched.textContent = ''
         return
     }
@@ -739,11 +736,11 @@ function renderHistory() {
     live.eventPage = log.page.index
     const { summary } = log
     dom.historyPeriod.textContent = summary.period
-        ? t('{period} · {entries}', { period: summary.period, entries: tc(summary.entries, { one: '{count} entry', other: '{count} entries' }) })
-        : t('The event log is empty.')
+        ? t('history.summary', { period: summary.period, entries: tc('history.entryCount', summary.entries) })
+        : t('history.empty')
     dom.historyFetched.textContent = live.eventsError
-        ? t('Could not refresh. {reason}', { reason: describeError(live.eventsError) })
-        : t('Read at {time}', { time: new Date(live.eventsLoadedAt).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' }) })
+        ? t('history.refreshFailed', { reason: describeError(live.eventsError) })
+        : t('history.readAt', { time: new Date(live.eventsLoadedAt).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' }) })
     dom.historySessions.textContent = String(summary.sessions)
     dom.historyEnergy.textContent = summary.energy
     dom.historyWifi.textContent = String(summary.wifiOutages)
@@ -758,13 +755,13 @@ function renderHistory() {
     dom.historyPager.hidden = log.page.count <= 1
     dom.historyNewer.disabled = log.page.index === 0
     dom.historyOlder.disabled = log.page.index === log.page.count - 1
-    dom.historyPage.textContent = t('{from}–{to} of {total}', { from: log.page.from, to: log.page.to, total: log.page.total })
+    dom.historyPage.textContent = t('history.pageRange', { from: log.page.from, to: log.page.to, total: log.page.total })
 }
 
 function chargeRow(charge) {
     const row = toChargeRow(charge)
     const when = element('span', 'charge-when', [element('span', 'session-date', row.day), element('span', 'session-time', row.window)])
-    const energy = element('span', 'charge-energy', [row.energy, element('small', undefined, t('kWh'))])
+    const energy = element('span', 'charge-energy', [row.energy, element('small', undefined, t('units.kwh'))])
     const button = element('button', 'charge-row', [
         when,
         energy,
@@ -784,7 +781,7 @@ function renderCharges() {
         return
     }
     if (!live.charges) return
-    dom.chargesMeta.textContent = tc(live.charges.length, { one: '{count} charge', other: '{count} charges' })
+    dom.chargesMeta.textContent = tc('charges.count', live.charges.length)
     dom.chargeList.replaceChildren(...live.charges.map(chargeRow))
     dom.chargesEmpty.hidden = live.charges.length > 0
 }
@@ -853,7 +850,7 @@ function renderChargeDetail() {
     dom.chargeWindow.textContent = detail.window
     dom.chargeGroups.replaceChildren(...detail.groups.map((group) => element('dl', 'charge-facts', group.map(chargeFact))))
     dom.chargeRates.replaceChildren(
-        element('h3', 'eyebrow', t('Cost by rate')),
+        element('h3', 'eyebrow', t('charges.costByRate')),
         ...detail.rates.map((rate) =>
             element('div', 'charge-rate', [element('span', 'charge-rate-label', rate.label), element('span', undefined, rate.energy), element('b', undefined, rate.cost)]),
         ),
@@ -971,7 +968,7 @@ function renderNetworkSettings() {
         editor.afterNetworkRender()
     } else if (live.networkError) {
         dom.networkStatus.hidden = false
-        dom.networkStatus.textContent = t('Could not load network settings. {reason}', { reason: describeError(live.networkError) })
+        dom.networkStatus.textContent = t('network.loadFailed', { reason: describeError(live.networkError) })
     }
 }
 
@@ -1021,7 +1018,7 @@ function currentTheme() {
 
 function renderPreferences() {
     const theme = currentTheme()
-    const themeLabel = t('Theme: {theme}', { theme: t(ThemeLabels[theme]) })
+    const themeLabel = t('theme.label', { theme: t(ThemeLabels[theme]) })
     dom.themeToggle.dataset.choice = theme
     dom.themeToggle.title = themeLabel
     dom.themeToggle.setAttribute('aria-label', themeLabel)
@@ -1069,10 +1066,10 @@ function followChargerLanguage(raw) {
 
 function formatAge(milliseconds) {
     const seconds = Math.round(milliseconds / 1000)
-    if (seconds < 60) return t('{seconds} s', { seconds })
+    if (seconds < 60) return t('duration.seconds', { seconds })
     const minutes = Math.round(seconds / 60)
-    if (minutes < 60) return t('{minutes} min', { minutes })
-    return t('{hours} h', { hours: Math.round(minutes / 60) })
+    if (minutes < 60) return t('duration.minutes', { minutes })
+    return t('duration.hours', { hours: Math.round(minutes / 60) })
 }
 
 function connectionStatus() {
@@ -1083,10 +1080,10 @@ function connectionStatus() {
 }
 
 const ConnectionLabels = Object.freeze({
-    connecting: 'Connecting',
-    live: 'Live',
-    stale: 'Reconnecting',
-    offline: 'Offline',
+    connecting: 'connection.connecting',
+    live: 'connection.live',
+    stale: 'connection.reconnecting',
+    offline: 'connection.offline',
 })
 
 function renderConnection() {
@@ -1097,8 +1094,8 @@ function renderConnection() {
     const troubled = status === 'stale' || status === 'offline'
     dom.notice.hidden = !troubled
     if (!troubled) return
-    const reason = live.lastError ? describeError(live.lastError) : t('Waiting for the charger to answer.')
-    dom.notice.textContent = live.lastOkAt ? t('{reason} The numbers below are {age} old.', { reason, age: formatAge(Date.now() - live.lastOkAt) }) : reason
+    const reason = live.lastError ? describeError(live.lastError) : t('connection.waiting')
+    dom.notice.textContent = live.lastOkAt ? t('connection.stale', { reason, age: formatAge(Date.now() - live.lastOkAt) }) : reason
 }
 
 async function poll() {

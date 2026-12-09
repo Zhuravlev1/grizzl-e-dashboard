@@ -3,15 +3,15 @@ import { locale, Locales, t } from './i18n.js'
 const requestTimeoutMs = 5000
 
 const ServerErrors = Object.freeze({
-    timeout: 'The charger did not answer in time.',
-    unreachable: 'Cannot reach the charger.',
-    unauthorized: 'The charger rejected the login from .env.',
-    upstream_status: 'The charger answered with an error.',
-    invalid_response: 'The charger answered with something that is not JSON.',
-    cross_site: 'Changes are only accepted from this dashboard.',
-    refused: 'The charger kept its old login.',
-    external_limit: 'The cloud app is setting the current, so the charger would ignore this change. Change it in the app.',
-    no_answer: 'The charger has not come back, so the new login could not be checked. If it changed, put it in .env and restart the dashboard.',
+    timeout: 'errors.chargerTimeout',
+    unreachable: 'errors.chargerUnreachable',
+    unauthorized: 'errors.chargerUnauthorized',
+    upstream_status: 'errors.chargerStatus',
+    invalid_response: 'errors.chargerInvalidResponse',
+    cross_site: 'errors.crossSite',
+    refused: 'errors.loginRefused',
+    external_limit: 'errors.externalLimit',
+    no_answer: 'errors.loginNoAnswer',
 })
 
 export class ServerError extends Error {
@@ -23,13 +23,13 @@ export class ServerError extends Error {
 }
 
 export function describeError(error) {
-    if (error.name === 'TimeoutError') return t('The local server did not answer in time.')
-    if (error instanceof TypeError) return t('Cannot reach the local dashboard server.')
+    if (error.name === 'TimeoutError') return t('errors.serverTimeout')
+    if (error instanceof TypeError) return t('errors.serverUnreachable')
     if (error instanceof ServerError) {
         if (Object.hasOwn(ServerErrors, error.code)) return t(ServerErrors[error.code])
-        if (error.code === 'invalid_value') return locale() === Locales.En ? error.message : t('The charger cannot take one of these values.')
-        if (error.code === 'charger_refused') return t('The charger refused it: {reason}', { reason: error.message || t('no reason given') })
-        return error.message || t('The local server answered HTTP {status}.', { status: error.status })
+        if (error.code === 'invalid_value') return locale() === Locales.En ? error.message : t('errors.invalidValue')
+        if (error.code === 'charger_refused') return t('errors.chargerRefused', { reason: error.message || t('errors.noReason') })
+        return error.message || t('errors.serverStatus', { status: error.status })
     }
     return error.message
 }

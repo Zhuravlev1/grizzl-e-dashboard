@@ -38,28 +38,59 @@ const scripts = {
 
 const hasLetter = /\p{L}/u
 const hasLatin = /[A-Za-z]/
-const keptAsIs = new Set(['Grizzl-E', 'Wi-Fi', 'UA', 'EN', 'FR', 'SP', 'noPWM', 'VW', '°C'])
+const keptAsIs = new Set(['Grizzl-E', 'Wi-Fi', 'UA', 'EN', 'FR', 'SP', 'noPWM', 'VW'])
 const deviceIdentifiers = new Set(['manufacturer', 'model', 'serial', 'firmwareMain', 'firmwareWifi', 'firmwareChecksum', 'address', 'timeZone'])
+const localizedAttributes = ['title', 'aria-label', 'placeholder']
+const voidElements = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'])
+const source = LocaleDefinitions[sourceLocale].dictionary
 const translatedLocales = Object.values(Locales).filter((code) => code !== sourceLocale)
 
 function decodeEntities(text) {
     return text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&')
 }
 
-function staticStrings(html) {
-    const body = html.slice(html.indexOf('<body'))
-    const texts = [...body.matchAll(/>([^<>]+)</g)].map(([, text]) => decodeEntities(text.replace(/\s+/g, ' ').trim()))
-    const attributes = [...body.matchAll(/\s(?:title|aria-label|placeholder)="([^"]+)"/g)].map(([, value]) => decodeEntities(value))
-    return [...new Set([...texts, ...attributes])].filter((text) => hasLetter.test(text) && !keptAsIs.has(text))
+function attributeOf(tag, name) {
+    const found = new RegExp(`\\s${name}="([^"]*)"`).exec(tag)
+    return found ? decodeEntities(found[1]) : undefined
 }
 
-function translatedLiterals(source) {
-    const calls = [...source.matchAll(/\bt\(\s*(['"])((?:\\.|(?!\1).)*)\1/g)].map(([, , text]) => text.replace(/\\(.)/g, '$1'))
-    const plurals = [...source.matchAll(/\bother:\s*'([^']+)'/g)].map(([, text]) => text)
-    const tables = [...source.matchAll(/const (?:Tabs|ServerErrors|ConnectionLabels|ThemeLabels|ChartSeries|ChargeSeries|PlugStatuses|FirmwareSteps|SessionStarts|SessionEnds) = Object\.freeze\(\{([\s\S]*?)\}\)\n/g)].flatMap(([, block]) =>
-        [...block.matchAll(/:\s*(['"])((?:(?!\1).)+)\1/g)].map(([, , text]) => text),
-    )
-    return [...new Set([...calls, ...plurals, ...tables])].filter((text) => !keptAsIs.has(text))
+function pageStrings(html) {
+    const body = html.slice(html.indexOf('<body'), html.indexOf('</body>') + '</body>'.length)
+    const open = []
+    const marked = []
+    const unmarked = []
+    const close = (element) => {
+        if (element.ids.length === 0) unmarked.push(...element.texts)
+        else if (element.ids.length !== element.texts.length) unmarked.push(`${element.ids.join(' ')} marks ${element.texts.length} texts`)
+        else element.ids.forEach((id, index) => marked.push({ id, text: element.texts[index] }))
+    }
+    for (const [token, closing, name, attributes] of body.matchAll(/<(\/?)([A-Za-z][\w-]*)((?:"[^"]*"|[^">])*)>|[^<]+/g)) {
+        if (name === undefined) {
+            const text = decodeEntities(token.replace(/\s+/g, ' ').trim())
+            if (hasLetter.test(text)) open.at(-1).texts.push(text)
+        } else if (closing) close(open.pop())
+        else {
+            const element = { ids: attributeOf(token, 'data-i18n')?.split(' ') ?? [], texts: [] }
+            for (const attribute of localizedAttributes) {
+                const text = attributeOf(token, attribute)
+                const id = attributeOf(token, `data-i18n-${attribute}`)
+                if (id !== undefined) marked.push({ id, text })
+                else if (text !== undefined && hasLetter.test(text)) unmarked.push(text)
+            }
+            if (voidElements.has(name.toLowerCase()) || attributes.endsWith('/')) close(element)
+            else open.push(element)
+        }
+    }
+    return { marked, unmarked }
+}
+
+function scriptIds(code) {
+    return [...code.matchAll(/'([a-z][A-Za-z0-9]*\.[A-Za-z0-9]+)'/g)].map(([, id]) => id)
+}
+
+function placeholders(entry) {
+    const texts = typeof entry === 'string' ? [entry] : Object.values(entry)
+    return [...new Set(texts.flatMap((text) => [...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => name)))].sort()
 }
 
 describe('locale registry', () => {
@@ -81,51 +112,91 @@ describe('locale registry', () => {
     })
 })
 
-for (const code of translatedLocales) {
+describe('text ids', () => {
+    const { marked, unmarked } = pageStrings(page)
+    const used = new Set([...Object.values(scripts).flatMap(scriptIds), ...marked.map(({ id }) => id)])
+
+    it('marks every piece of text in the page with an id, apart from the names kept as they are', () => {
+        assert.deepEqual(
+            unmarked.filter((text) => !keptAsIs.has(text)),
+            [],
+        )
+    })
+
+    it('writes the page in the source language, word for word what the dictionary holds', () => {
+        assert.deepEqual(
+            marked.filter(({ id, text }) => source[id] !== text),
+            [],
+        )
+    })
+
+    for (const { case: name, code } of [
+        { case: 'the app', code: scripts.app },
+        { case: 'the model', code: scripts.model },
+        { case: 'the editor', code: scripts.editor },
+        { case: 'the server error table', code: scripts.api },
+        { case: 'the event log', code: scripts.events },
+        { case: 'the recorded charges', code: scripts.charges },
+    ]) {
+        it(`defines every id ${name} names`, () => {
+            assert.deepEqual(
+                scriptIds(code).filter((id) => !Object.hasOwn(source, id)),
+                [],
+            )
+        })
+    }
+
+    it('defines every state, reason, mode and rate name the charger can report', () => {
+        const labels = [
+            ...ChargerStates.map((state) => state.label),
+            ...LimitReasons,
+            ...ErrorReasons,
+            ...Object.values(AdaptiveModes).map((mode) => mode.label),
+            ...RateNames,
+            ...RegistrationStates,
+        ]
+        assert.deepEqual(
+            labels.filter((id) => typeof source[id] !== 'string'),
+            [],
+        )
+    })
+
+    it('holds no id that nothing uses', () => {
+        assert.deepEqual(
+            Object.keys(source).filter((id) => !used.has(id)),
+            [],
+        )
+    })
+})
+
+for (const code of Object.values(Locales)) {
     const { dictionary, numberFormat } = LocaleDefinitions[code]
 
     describe(`${code} dictionary`, () => {
-        it('translates every piece of text written in the page', () => {
-            const missing = staticStrings(page).filter((text) => !Object.hasOwn(dictionary, text))
-            assert.deepEqual(missing, [])
-        })
-
-        for (const { case: name, source } of [
-            { case: 'the app', source: scripts.app },
-            { case: 'the model', source: scripts.model },
-            { case: 'the editor', source: scripts.editor },
-            { case: 'the server error table', source: scripts.api },
-            { case: 'the event log', source: scripts.events },
-            { case: 'the recorded charges', source: scripts.charges },
-        ]) {
-            it(`translates every string ${name} passes to the translator`, () => {
-                const missing = translatedLiterals(source).filter((text) => !Object.hasOwn(dictionary, text))
-                assert.deepEqual(missing, [])
-            })
-        }
-
-        it('translates every state, reason, mode and rate name the charger can report', () => {
-            const labels = [
-                ...ChargerStates.map((state) => state.label),
-                ...LimitReasons,
-                ...ErrorReasons,
-                ...Object.values(AdaptiveModes).map((mode) => mode.label),
-                ...RateNames,
-                ...RegistrationStates,
-            ]
+        it('has every id the source language has, and no other', () => {
             assert.deepEqual(
-                labels.filter((label) => !Object.hasOwn(dictionary, label)),
+                Object.keys(source).filter((id) => !Object.hasOwn(dictionary, id)),
+                [],
+            )
+            assert.deepEqual(
+                Object.keys(dictionary).filter((id) => !Object.hasOwn(source, id)),
                 [],
             )
         })
 
-        it('has a form for every plural category the language uses', () => {
+        it('keeps the values each source text is filled with', () => {
+            const shared = Object.keys(source).filter((id) => Object.hasOwn(dictionary, id))
+            const changed = shared.filter((id) => String(placeholders(dictionary[id])) !== String(placeholders(source[id])))
+            assert.deepEqual(changed, [])
+        })
+
+        it('has a form for every plural category the language uses, where the source text counts', () => {
             const categories = new Intl.PluralRules(numberFormat).resolvedOptions().pluralCategories
-            const incomplete = Object.entries(dictionary)
-                .filter(([, forms]) => typeof forms === 'object')
-                .filter(([, forms]) => categories.some((category) => typeof forms[category] !== 'string'))
-                .map(([source]) => source)
-            assert.deepEqual(incomplete, [])
+            const shared = Object.keys(source).filter((id) => Object.hasOwn(dictionary, id))
+            const miscounted = shared.filter((id) => typeof dictionary[id] !== typeof source[id])
+            const counted = shared.filter((id) => typeof source[id] === 'object' && typeof dictionary[id] === 'object')
+            const incomplete = counted.filter((id) => categories.some((category) => typeof dictionary[id][category] !== 'string'))
+            assert.deepEqual([...miscounted, ...incomplete], [])
         })
     })
 }
@@ -158,7 +229,7 @@ describe('in Ukrainian', () => {
         { count: 21, expected: '21 сесія' },
     ]) {
         it(`counts ${count} sessions with the right plural`, () => {
-            assert.equal(tc(count, { one: '{count} session', other: '{count} sessions' }), expected)
+            assert.equal(tc('sessions.count', count), expected)
         })
     }
 
@@ -173,9 +244,14 @@ describe('in Ukrainian', () => {
 })
 
 describe('in English', () => {
-    it('falls back to the source text and fills in its values', () => {
-        assert.equal(t('Code {code}', { code: 7 }), 'Code 7')
-        assert.equal(tc(1, { one: '{count} session', other: '{count} sessions' }), '1 session')
-        assert.equal(tc(4, { one: '{count} session', other: '{count} sessions' }), '4 sessions')
+    it('reads the source text and fills in its values', () => {
+        assert.equal(t('common.code', { code: 7 }), 'Code 7')
+        assert.equal(tc('sessions.count', 1), '1 session')
+        assert.equal(tc('sessions.count', 4), '4 sessions')
+    })
+
+    it('gives back an id no dictionary has', () => {
+        assert.equal(t('nothing.here'), 'nothing.here')
+        assert.equal(tc('nothing.here', 2), 'nothing.here')
     })
 })

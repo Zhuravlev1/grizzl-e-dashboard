@@ -224,7 +224,7 @@ describe('chargeChart', () => {
         assert.deepEqual(chart.readings[0].tops, [1 - 5 / 9, null])
         assert.deepEqual(
             chart.series.lines.map((line) => line.label),
-            ['Relay', 'Plug'],
+            ['common.relay', 'common.plug'],
         )
     })
 

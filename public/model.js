@@ -3,67 +3,67 @@ import { dateLocale, numberLocale, t } from './i18n.js'
 export const currency = '₴'
 
 export const ChargerStates = Object.freeze([
-    { label: 'Power up', tone: 'idle' },
-    { label: 'Self-test', tone: 'idle' },
-    { label: 'Standby', tone: 'idle' },
-    { label: 'Car connected', tone: 'ready' },
-    { label: 'Charging', tone: 'charging' },
-    { label: 'Charge complete', tone: 'complete' },
-    { label: 'Disabled', tone: 'paused' },
-    { label: 'Error', tone: 'error' },
+    { label: 'state.powerUp', tone: 'idle' },
+    { label: 'state.selfTest', tone: 'idle' },
+    { label: 'state.standby', tone: 'idle' },
+    { label: 'state.carConnected', tone: 'ready' },
+    { label: 'common.charging', tone: 'charging' },
+    { label: 'state.chargeComplete', tone: 'complete' },
+    { label: 'state.disabled', tone: 'paused' },
+    { label: 'state.error', tone: 'error' },
 ])
 
 export const LimitReasons = Object.freeze([
-    'No limits',
-    'Limited by user',
-    'Limited by energy',
-    'Limited by time',
-    'Limited by cost',
-    'Limited by schedule 1',
-    'Schedule 1 energy cap',
-    'Limited by schedule 2',
-    'Schedule 2 energy cap',
-    'External limit',
-    'Limited by adaptive mode',
+    'limitReason.none',
+    'limitReason.user',
+    'limitReason.energy',
+    'limitReason.time',
+    'limitReason.cost',
+    'limitReason.schedule1',
+    'common.schedule1EnergyCap',
+    'limitReason.schedule2',
+    'common.schedule2EnergyCap',
+    'limitReason.external',
+    'limitReason.adaptive',
 ])
 
 export const ErrorReasons = Object.freeze([
-    'No error',
-    'Protective earth fault',
-    'Leakage high',
-    'Relay fault',
-    'Leakage low',
-    'Relay overheating',
-    'Plug overheating',
-    'Pilot fault',
-    'Undervoltage',
-    'Diode fault',
-    'Overcurrent',
-    'Interface timeout',
-    'Application error',
-    'GFCI test failed',
-    'Overvoltage',
+    'fault.none',
+    'fault.protectiveEarth',
+    'fault.leakageHigh',
+    'fault.relay',
+    'fault.leakageLow',
+    'fault.relayOverheating',
+    'fault.plugOverheating',
+    'fault.pilot',
+    'common.undervoltage',
+    'fault.diode',
+    'fault.overcurrent',
+    'fault.interfaceTimeout',
+    'fault.application',
+    'fault.gfciTest',
+    'fault.overvoltage',
 ])
 
 export const AdaptiveModes = Object.freeze({
-    1: { key: 'voltage', label: 'Voltage' },
-    2: { key: 'auto', label: 'Auto' },
-    3: { key: 'power', label: 'Power' },
+    1: { key: 'voltage', label: 'common.voltage' },
+    2: { key: 'auto', label: 'common.auto' },
+    3: { key: 'power', label: 'common.power' },
 })
 
-export const RateNames = Object.freeze(['Primary rate', 'Rate 2', 'Rate 3'])
+export const RateNames = Object.freeze(['rates.primaryRate', 'rates.rate2', 'rates.rate3'])
 
 export const RegistrationStates = Object.freeze([
-    'Not attempted',
-    'In progress',
-    'Registered',
-    'Failed: wrong serial length',
-    'Failed: no Wi-Fi',
-    'Failed: no device ID received',
-    'Failed: serial already registered',
-    'Failed: server error',
-    'Failed: could not connect',
-    'Registered, details updated',
+    'registration.notAttempted',
+    'registration.inProgress',
+    'registration.registered',
+    'registration.wrongSerialLength',
+    'registration.noWifi',
+    'registration.noDeviceId',
+    'registration.alreadyRegistered',
+    'registration.serverError',
+    'registration.couldNotConnect',
+    'registration.detailsUpdated',
 ])
 
 const errorState = 7
@@ -99,12 +99,12 @@ export function adaptiveVoltageFloor(minVoltage) {
 
 function registrationLabel(flag) {
     if (!isNumber(flag)) return '—'
-    return flag in RegistrationStates ? t(RegistrationStates[flag]) : t('Code {code}', { code: flag })
+    return flag in RegistrationStates ? t(RegistrationStates[flag]) : t('common.code', { code: flag })
 }
 
 function firmwareCheckLabel(status) {
-    if (status === 1) return t('Verified')
-    if (status === 0) return t('Not verified')
+    if (status === 1) return t('firmware.verified')
+    if (status === 0) return t('firmware.notVerified')
     return '—'
 }
 
@@ -132,7 +132,7 @@ export function formatDuration(totalSeconds) {
 export function formatHoursMinutes(totalSeconds) {
     if (!isNumber(totalSeconds) || totalSeconds < 0) return '—'
     const minutes = Math.round(totalSeconds / 60)
-    return t('{hours} h {minutes} min', { hours: Math.floor(minutes / 60), minutes: pad(minutes % 60) })
+    return t('duration.hoursMinutes', { hours: Math.floor(minutes / 60), minutes: pad(minutes % 60) })
 }
 
 export function toMinutes(value) {
@@ -149,7 +149,7 @@ export function formatClock(value) {
 export function formatWindow(start, stop) {
     const from = toMinutes(start)
     const to = toMinutes(stop)
-    return from === to ? t('No window set') : `${formatClock(from)} – ${formatClock(to)}`
+    return from === to ? t('schedule.noWindow') : `${formatClock(from)} – ${formatClock(to)}`
 }
 
 export function splitWindow(start, stop) {
@@ -162,12 +162,12 @@ export function splitWindow(start, stop) {
 }
 
 export function signalStrength(rssi) {
-    if (!isNumber(rssi)) return { bars: 0, label: 'Unknown' }
-    if (rssi >= -55) return { bars: 4, label: 'Excellent' }
-    if (rssi >= -67) return { bars: 3, label: 'Good' }
-    if (rssi >= -75) return { bars: 2, label: 'Fair' }
-    if (rssi >= -85) return { bars: 1, label: 'Weak' }
-    return { bars: 0, label: 'Very weak' }
+    if (!isNumber(rssi)) return { bars: 0, label: 'signal.unknown' }
+    if (rssi >= -55) return { bars: 4, label: 'signal.excellent' }
+    if (rssi >= -67) return { bars: 3, label: 'signal.good' }
+    if (rssi >= -75) return { bars: 2, label: 'signal.fair' }
+    if (rssi >= -85) return { bars: 1, label: 'signal.weak' }
+    return { bars: 0, label: 'signal.veryWeak' }
 }
 
 function sensorReading(value) {
@@ -176,7 +176,7 @@ function sensorReading(value) {
 
 function readTemperature(value) {
     const reading = sensorReading(value)
-    return reading === null ? t('N/A') : formatNumber(reading, 0)
+    return reading === null ? t('common.notAvailable') : formatNumber(reading, 0)
 }
 
 export function toSample(raw, time) {
@@ -207,18 +207,18 @@ function chargerSecondsOfDay(systemTime) {
     return isNumber(systemTime) ? ((systemTime % secondsPerDay) + secondsPerDay) % secondsPerDay : 0
 }
 
-function withUnit(value, digits, unit) {
-    return t(`{value} ${unit}`, { value: formatNumber(value, digits) })
+function withUnit(value, digits, template) {
+    return t(template, { value: formatNumber(value, digits) })
 }
 
 function plugLabel(pilot) {
-    if (pilot === 1 || pilot === 2) return t('Car plugged in')
-    if (pilot === 0) return t('No car plugged in')
-    return t('Plug state unknown')
+    if (pilot === 1 || pilot === 2) return t('plug.pluggedIn')
+    if (pilot === 0) return t('plug.unplugged')
+    return t('plug.unknown')
 }
 
 export function toView(raw) {
-    const state = ChargerStates[raw.state] ?? { label: 'Unknown state {state}', tone: 'idle' }
+    const state = ChargerStates[raw.state] ?? { label: 'state.unknown', tone: 'idle' }
     const reasons = raw.state === errorState ? ErrorReasons : LimitReasons
     const rates = [raw.tarif, raw.tarifAValue, raw.tarifBValue].map((hundredths) => hundredths / 100)
     const activeRate = isNumber(raw.activeTarif) && raw.activeTarif in rates ? raw.activeTarif : 0
@@ -252,7 +252,7 @@ export function toView(raw) {
         },
         text: {
             stateLabel: t(state.label, { state: raw.state }),
-            detail: raw.subState in reasons ? t(reasons[raw.subState]) : t('Code {code}', { code: raw.subState }),
+            detail: raw.subState in reasons ? t(reasons[raw.subState]) : t('common.code', { code: raw.subState }),
             plugLabel: plugLabel(raw.pilot),
             power: formatNumber(raw.powerMeas / 1000, 2),
             current: formatNumber(raw.curMeas1, 1),
@@ -262,9 +262,9 @@ export function toView(raw) {
             maxCurrent: formatNumber(raw.curDesign, 0),
             relayTemp: readTemperature(raw.temperature1),
             plugTemp: readTemperature(raw.temperature2),
-            earth: raw.ground === 1 ? t('OK') : t('Not detected'),
+            earth: raw.ground === 1 ? t('status.earthOk') : t('status.earthMissing'),
             leakage: formatNumber(raw.leakValue, 1),
-            sessionTitle: raw.sessionStarted === 1 ? t('This session') : t('Last session'),
+            sessionTitle: raw.sessionStarted === 1 ? t('session.current') : t('session.last'),
             sessionEnergy: formatNumber(raw.sessionEnergy, 2),
             sessionDuration: formatDuration(raw.sessionTime),
             sessionStart:
@@ -285,31 +285,31 @@ export function toView(raw) {
             counterACost: formatNumber(raw.IEM1_money, 2),
             counterBEnergy: formatNumber(raw.IEM2, 1),
             counterBCost: formatNumber(raw.IEM2_money, 2),
-            timeLimit: timeLimit === null ? t('Not set') : formatHoursMinutes(timeLimit),
-            energyLimit: withUnit(raw.energyLimit, 1, 'kWh'),
-            moneyLimit: moneyLimit === null ? t('Not set') : `${formatNumber(moneyLimit, 2)} ${currency}`,
-            sh1Current: withUnit(raw.sh1CurrentValue, 0, 'A'),
-            sh1Energy: withUnit(raw.sh1EnergyValue, 1, 'kWh'),
-            sh2Current: withUnit(raw.sh2CurrentValue, 0, 'A'),
-            sh2Energy: withUnit(raw.sh2EnergyValue, 1, 'kWh'),
-            adaptiveStatus: t(adaptive?.label ?? 'Off'),
-            adaptiveVoltage: withUnit(raw.aiVoltage, 0, 'V'),
-            adaptiveCurrent: withUnit(raw.aiModecurrent, 0, 'A'),
+            timeLimit: timeLimit === null ? t('common.notSet') : formatHoursMinutes(timeLimit),
+            energyLimit: withUnit(raw.energyLimit, 1, 'units.valueKwh'),
+            moneyLimit: moneyLimit === null ? t('common.notSet') : `${formatNumber(moneyLimit, 2)} ${currency}`,
+            sh1Current: withUnit(raw.sh1CurrentValue, 0, 'units.valueA'),
+            sh1Energy: withUnit(raw.sh1EnergyValue, 1, 'units.valueKwh'),
+            sh2Current: withUnit(raw.sh2CurrentValue, 0, 'units.valueA'),
+            sh2Energy: withUnit(raw.sh2EnergyValue, 1, 'units.valueKwh'),
+            adaptiveStatus: t(adaptive?.label ?? 'common.off'),
+            adaptiveVoltage: withUnit(raw.aiVoltage, 0, 'units.valueV'),
+            adaptiveCurrent: withUnit(raw.aiModecurrent, 0, 'units.valueA'),
             adaptiveVoltageDrop: `${formatNumber(raw.aiVoltageDrop, 0)} %`,
-            adaptivePowerDrop: withUnit(raw.aiPowerDrop, 0, 'W'),
-            adaptivePowerCap: withUnit(adaptivePowerCapW, 0, 'W'),
-            adaptiveVoltageStart: isNumber(raw.aiVoltageStart) && raw.aiVoltageStart > 0 ? withUnit(raw.aiVoltageStart, 0, 'V') : '—',
-            minVoltage: withUnit(raw.minVoltage, 0, 'V'),
+            adaptivePowerDrop: withUnit(raw.aiPowerDrop, 0, 'units.valueW'),
+            adaptivePowerCap: withUnit(adaptivePowerCapW, 0, 'units.valueW'),
+            adaptiveVoltageStart: isNumber(raw.aiVoltageStart) && raw.aiVoltageStart > 0 ? withUnit(raw.aiVoltageStart, 0, 'units.valueV') : '—',
+            minVoltage: withUnit(raw.minVoltage, 0, 'units.valueV'),
             manufacturer: raw.manufacturer ?? '',
-            model: raw.model ?? t('Charger'),
+            model: raw.model ?? t('common.charger'),
             serial: raw.serialNum || raw.stationId || '—',
             firmwareMain: raw.verFWMain?.trim() || '—',
             firmwareWifi: raw.verFWWifi?.trim() || '—',
             firmwareChecksum: raw.fwCRC32 || '—',
             firmwareCheck: firmwareCheckLabel(raw.verFWStatus),
             address: raw.STA_IP_Addres || '—',
-            signal: t('{label} · {rssi} dBm', { label: t(signal.label), rssi: formatNumber(raw.RSSI, 0) }),
-            cloud: raw.ocppconnected === 1 ? t('Connected') : t('Not connected'),
+            signal: t('signal.reading', { label: t(signal.label), rssi: formatNumber(raw.RSSI, 0) }),
+            cloud: raw.ocppconnected === 1 ? t('cloud.connected') : t('cloud.notConnected'),
             registration: registrationLabel(raw.SNflag),
             clock: formatClock(clockMinutes),
             timeZone: timeZoneLabel(raw.timeZone),
@@ -365,14 +365,14 @@ export function toView(raw) {
             now: clockMinutes,
             rates: [
                 {
-                    name: t('Rate 2'),
+                    name: t('rates.rate2'),
                     value: formatNumber(rates[1], 2),
                     start: toMinutes(raw.tarifAStart),
                     stop: toMinutes(raw.tarifAStop),
                     enabled: raw.tarifAEnable === 1,
                 },
                 {
-                    name: t('Rate 3'),
+                    name: t('rates.rate3'),
                     value: formatNumber(rates[2], 2),
                     start: toMinutes(raw.tarifBStart),
                     stop: toMinutes(raw.tarifBStop),
@@ -380,8 +380,8 @@ export function toView(raw) {
                 },
             ],
             schedules: [
-                { name: t('Schedule 1'), start: toMinutes(raw.sh1Start), stop: toMinutes(raw.sh1Stop), enabled: raw.sh1Enabled === 1 },
-                { name: t('Schedule 2'), start: toMinutes(raw.sh2Start), stop: toMinutes(raw.sh2Stop), enabled: raw.sh2Enabled === 1 },
+                { name: t('schedule.schedule1'), start: toMinutes(raw.sh1Start), stop: toMinutes(raw.sh1Stop), enabled: raw.sh1Enabled === 1 },
+                { name: t('schedule.schedule2'), start: toMinutes(raw.sh2Start), stop: toMinutes(raw.sh2Stop), enabled: raw.sh2Enabled === 1 },
             ],
         },
     }
@@ -422,7 +422,7 @@ export function timeZoneOptions() {
 
 export function toScanEntry(network) {
     const signal = signalStrength(network.rssi)
-    return { name: network.name, bars: signal.bars, signal: t('{label} · {rssi} dBm', { label: t(signal.label), rssi: formatNumber(network.rssi, 0) }) }
+    return { name: network.name, bars: signal.bars, signal: t('signal.reading', { label: t(signal.label), rssi: formatNumber(network.rssi, 0) }) }
 }
 
 export function clockDrift(systemTime, nowMs, deviceOffsetMinutes) {
@@ -436,8 +436,8 @@ export function describeClockDrift(driftSeconds, toleranceSeconds = 300) {
     const hours = Math.floor(minutes / 60)
     const rest = minutes % 60
     const amount =
-        hours === 0 ? t('{minutes} min', { minutes: rest }) : rest === 0 ? t('{hours} h', { hours }) : t('{hours} h {minutes} min', { hours, minutes: rest })
-    return driftSeconds > 0 ? t('{amount} ahead of this device', { amount }) : t('{amount} behind this device', { amount })
+        hours === 0 ? t('duration.minutes', { minutes: rest }) : rest === 0 ? t('duration.hours', { hours }) : t('duration.hoursMinutes', { hours, minutes: rest })
+    return driftSeconds > 0 ? t('clock.ahead', { amount }) : t('clock.behind', { amount })
 }
 
 export function liveSessionStart(raw) {
@@ -463,7 +463,7 @@ export function describeCounterReset(at, now = Date.now()) {
     if (!resetDateFormats.has(key)) {
         resetDateFormats.set(key, new Intl.DateTimeFormat(dateLocale(), { day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric' } : {}) }))
     }
-    return t('since {date}', { date: resetDateFormats.get(key).format(at) })
+    return t('meters.since', { date: resetDateFormats.get(key).format(at) })
 }
 
 function circularDistance(first, second) {
@@ -497,13 +497,13 @@ export function summarizeSessions(sessions) {
     return { count: sessions.length, energy: formatNumber(energy, 1), cost: formatNumber(cost, 2) }
 }
 
-const networkSlotTitles = Object.freeze(['Primary Wi-Fi', 'Second Wi-Fi', 'Third Wi-Fi'])
+const networkSlotTitles = Object.freeze(['network.slot1', 'network.slot2', 'network.slot3'])
 function passwordField(isSaved, whenMissing) {
-    return { value: '', placeholder: isSaved ? t('•••••••• saved') : t(whenMissing) }
+    return { value: '', placeholder: isSaved ? t('network.passwordSaved') : t(whenMissing) }
 }
 
 function addressField(value, staticIp) {
-    return { value, placeholder: staticIp ? t('Not set') : 'DHCP' }
+    return { value, placeholder: staticIp ? t('common.notSet') : 'DHCP' }
 }
 
 export function toNetworkView(settings) {
@@ -512,27 +512,27 @@ export function toNetworkView(settings) {
         fields: {
             stationEnabled: { checked: settings.stationEnabled },
             broadcast: { value: settings.hotspot.broadcast },
-            hotspotName: { value: settings.hotspot.name, placeholder: t('Charger default') },
-            hotspotPassword: passwordField(settings.hotspot.passwordSet, 'Charger default'),
-            netmask: { value: settings.addressing.netmask, placeholder: t('Automatic') },
-            dns1: { value: settings.addressing.dns1, placeholder: t('Automatic') },
-            dns2: { value: settings.addressing.dns2, placeholder: t('Automatic') },
-            username: { value: settings.pageAccess.username, placeholder: t('No login') },
-            pagePassword: passwordField(settings.pageAccess.passwordSet, 'No password'),
+            hotspotName: { value: settings.hotspot.name, placeholder: t('network.chargerDefault') },
+            hotspotPassword: passwordField(settings.hotspot.passwordSet, 'network.chargerDefault'),
+            netmask: { value: settings.addressing.netmask, placeholder: t('network.automatic') },
+            dns1: { value: settings.addressing.dns1, placeholder: t('network.automatic') },
+            dns2: { value: settings.addressing.dns2, placeholder: t('network.automatic') },
+            username: { value: settings.pageAccess.username, placeholder: t('network.noLogin') },
+            pagePassword: passwordField(settings.pageAccess.passwordSet, 'network.noPassword'),
         },
         slots: settings.networks.map((network, index) => ({
-            title: index in networkSlotTitles ? t(networkSlotTitles[index]) : t('Wi-Fi {slot}', { slot: network.slot }),
-            state: network.name ? '' : t('Not set'),
+            title: index in networkSlotTitles ? t(networkSlotTitles[index]) : t('network.slotN', { slot: network.slot }),
+            state: network.name ? '' : t('common.notSet'),
             empty: !network.name,
             fields: {
-                name: { value: network.name, placeholder: t('Not set') },
-                password: passwordField(network.passwordSet, 'No password'),
+                name: { value: network.name, placeholder: t('common.notSet') },
+                password: passwordField(network.passwordSet, 'network.noPassword'),
                 autoConnect: { checked: network.autoConnect },
                 staticIp: { checked: network.staticIp },
                 address: addressField(network.address, network.staticIp),
                 gateway: addressField(network.gateway, network.staticIp),
                 bindToRouter: { checked: network.bindToRouter },
-                routerMac: { value: network.routerMac, placeholder: t('Any router') },
+                routerMac: { value: network.routerMac, placeholder: t('network.anyRouter') },
             },
         })),
     }

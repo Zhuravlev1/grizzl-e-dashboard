@@ -2,6 +2,7 @@ import { LocaleDefinitions, Locales, sourceLocale } from './locales/index.js'
 
 export { localeForChargerLanguage, Locales } from './locales/index.js'
 
+const textMarker = 'data-i18n'
 const localizedAttributes = Object.freeze(['title', 'aria-label', 'placeholder'])
 const hasLetter = /\p{L}/u
 const registered = []
@@ -33,49 +34,51 @@ function fill(template, params) {
     return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match))
 }
 
-export function t(source, params) {
-    const translated = LocaleDefinitions[active].dictionary[source]
-    return fill(typeof translated === 'string' ? translated : source, params)
+function entry(id) {
+    return LocaleDefinitions[active].dictionary[id] ?? LocaleDefinitions[sourceLocale].dictionary[id]
 }
 
-export function tc(count, forms, params = {}) {
-    const translated = LocaleDefinitions[active].dictionary[forms.other]
-    const options = typeof translated === 'object' ? translated : forms
+export function t(id, params) {
+    const text = entry(id)
+    return fill(typeof text === 'string' ? text : id, params)
+}
+
+export function tc(id, count, params = {}) {
+    const forms = entry(id)
+    if (typeof forms !== 'object') return t(id, { count, ...params })
     const category = new Intl.PluralRules(numberLocale()).select(count)
-    return fill(options[category] ?? options.other, { count, ...params })
+    return fill(forms[category] ?? forms.other, { count, ...params })
 }
 
-function normalize(text) {
-    return text.replace(/\s+/g, ' ').trim()
+function marked(root, attribute) {
+    const selector = `[${attribute}]`
+    const inside = [...root.querySelectorAll(selector)]
+    return root instanceof Element && root.matches(selector) ? [root, ...inside] : inside
 }
 
-function registerText(node) {
-    const source = normalize(node.nodeValue)
-    if (!hasLetter.test(source)) return
-    const [lead] = node.nodeValue.match(/^\s*/)
-    const [trail] = node.nodeValue.match(/\s*$/)
-    registered.push(() => {
-        node.nodeValue = `${lead}${t(source)}${trail}`
+function registerTexts(element) {
+    const ids = element.getAttribute(textMarker).split(' ')
+    const nodes = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && hasLetter.test(node.nodeValue))
+    nodes.forEach((node, index) => {
+        const [lead] = node.nodeValue.match(/^\s*/)
+        const [trail] = node.nodeValue.match(/\s*$/)
+        registered.push(() => {
+            node.nodeValue = `${lead}${t(ids[index])}${trail}`
+        })
     })
 }
 
 function registerAttribute(element, name) {
-    const source = element.getAttribute(name)
-    if (!hasLetter.test(source)) return
-    registered.push(() => element.setAttribute(name, t(source)))
+    const id = element.getAttribute(`${textMarker}-${name}`)
+    registered.push(() => element.setAttribute(name, t(id)))
 }
 
 export function localizeTree(root) {
     const from = registered.length
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) registerText(node)
-
-    const selector = localizedAttributes.map((name) => `[${name}]`).join(', ')
-    const elements = root instanceof Element && root.matches(selector) ? [root, ...root.querySelectorAll(selector)] : [...root.querySelectorAll(selector)]
-    for (const element of elements) {
-        for (const name of localizedAttributes) if (element.hasAttribute(name)) registerAttribute(element, name)
+    for (const element of marked(root, textMarker)) registerTexts(element)
+    for (const name of localizedAttributes) {
+        for (const element of marked(root, `${textMarker}-${name}`)) registerAttribute(element, name)
     }
-
     for (const apply of registered.slice(from)) apply()
 }
 
