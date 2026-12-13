@@ -28,6 +28,8 @@ delete document.documentElement.dataset.localizing
 
 const pollIntervalMs = 2000
 const mobileNavigation = matchMedia('(max-width: 620px)')
+const menuRevealTopPx = 80
+const menuScrollStepPx = 8
 const staleAfterMs = 6000
 const offlineAfterMs = 20_000
 const sessionsRefreshMs = 60_000
@@ -215,6 +217,8 @@ const live = {
     networkError: null,
     polling: false,
     pollTimer: 0,
+    scrollY: 0,
+    scrollFrame: 0,
     sessionsLoadedAt: 0,
     sessionFlag: undefined,
     series: 'power',
@@ -1429,8 +1433,26 @@ document.addEventListener('keydown', (event) => {
     setMobileMenu(false)
     dom.mobileMenuButton.focus({ preventScroll: true })
 })
+function followScroll() {
+    live.scrollFrame = 0
+    const y = Math.max(0, window.scrollY)
+    const delta = y - live.scrollY
+    if (y > menuRevealTopPx && Math.abs(delta) < menuScrollStepPx) return
+    live.scrollY = y
+    const hide = mobileNavigation.matches && y > menuRevealTopPx && delta > 0 && !mobileMenuOpen()
+    dom.sidebar.toggleAttribute('data-scrolled-away', hide)
+}
+
+window.addEventListener(
+    'scroll',
+    () => {
+        if (!live.scrollFrame) live.scrollFrame = requestAnimationFrame(followScroll)
+    },
+    { passive: true },
+)
 mobileNavigation.addEventListener('change', ({ matches }) => {
     setMobileMenu(false)
+    dom.sidebar.removeAttribute('data-scrolled-away')
     if (matches && dom.sectionNav.contains(document.activeElement)) dom.mobileMenuButton.focus({ preventScroll: true })
 })
 
