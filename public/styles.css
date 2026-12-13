@@ -171,6 +171,14 @@ small {
 }
 
 .sidebar .brand { padding: 0 10px; color: inherit; text-decoration: none; }
+.sidebar .brand,
+.brand-mark-compact { border-radius: 10px; }
+.sidebar .brand:focus-visible,
+.brand-mark-compact:focus-visible { outline: 2px solid var(--volt-ink); outline-offset: 3px; }
+.brand .brand-mark,
+.brand-mark-compact .brand-mark { transition: transform 0.2s ease, filter 0.2s ease; }
+.brand:hover .brand-mark,
+.brand-mark-compact:hover .brand-mark { filter: brightness(1.08); transform: rotate(-6deg); }
 .brand-name,
 .brand-sub { display: block; }
 
@@ -229,6 +237,7 @@ body[data-tone='idle'] .nav-dot-tone { background: var(--dim); }
 
 .topbar-title { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .brand-mark-compact { display: none; }
+.brand-mark-compact .brand-mark { display: block; width: 100%; height: 100%; }
 
 .page-title {
     margin: 0;
@@ -533,6 +542,7 @@ body[data-tone='charging'] .status-dot { animation: breathe 2.4s ease-in-out inf
 .state-chip {
     display: inline-flex;
     align-items: center;
+    gap: 8px;
     min-height: 28px;
     padding: 4px 12px;
     border-radius: 999px;
@@ -540,10 +550,21 @@ body[data-tone='charging'] .status-dot { animation: breathe 2.4s ease-in-out inf
     color: var(--tone);
     font-size: 11px;
     letter-spacing: 0.06em;
+    text-decoration: none;
 }
+
+.state-chip[href] { transition: background 0.2s ease; }
+.state-chip[href]::after { content: '→' / ''; transition: transform 0.2s ease; }
+.state-chip[href]:hover { background: color-mix(in oklab, var(--tone) 24%, transparent); }
+.state-chip[href]:hover::after { transform: translateX(2px); }
+.state-chip[href]:focus-visible { outline: 2px solid var(--tone); outline-offset: 2px; }
+
+.hint.limit-hint { max-width: 44ch; margin-top: 10px; color: var(--ink-2); font-size: 12px; line-height: 1.5; white-space: pre-line; }
 
 .plug { display: flex; align-items: center; gap: 8px; margin-top: 16px; color: var(--ink-2); }
 .plug svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.plug[data-plugged='true'] { color: var(--volt-ink); }
+.plug[data-plugged='true'] svg { filter: drop-shadow(0 0 6px color-mix(in oklab, var(--volt) 55%, transparent)); }
 .plug[data-plugged='false'] { color: var(--muted); }
 
 .readouts {

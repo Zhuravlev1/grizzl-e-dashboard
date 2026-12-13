@@ -48,6 +48,7 @@ const Tabs = Object.freeze({
     advanced: { title: 'tabs.advanced', sub: 'tabs.advancedSummary' },
 })
 const defaultTab = 'home'
+const LimitLinkTitles = Object.freeze({ schedule: 'limitDetail.openSchedule', advanced: 'limitDetail.openAdvanced' })
 const stateLetterSpacingEms = 0.01
 const measureContext = document.createElement('canvas').getContext('2d')
 const historyWindowMs = 15 * 60_000
@@ -120,6 +121,8 @@ const dom = {
     clockWarning: byId('clock-warning'),
     firmwareWarning: byId('firmware-warning'),
     externalLimitNote: byId('external-limit-note'),
+    stateChip: byId('state-chip'),
+    homeLinks: [...document.querySelectorAll('.brand, .brand-mark-compact')],
     firmwareCheck: byId('firmware-check'),
     firmwareUpdate: byId('firmware-update'),
     adaptiveCard: byId('adaptive-card'),
@@ -393,6 +396,7 @@ function render(view) {
     }
     fitStateHeading()
     renderControls(view)
+    renderLimitLink(view.limitTab)
 
     dom.plug.dataset.plugged = String(view.plugged)
     dom.sessionSince.hidden = !view.sessionActive
@@ -411,6 +415,16 @@ function render(view) {
     dom.timelineNow.hidden = view.clockUnavailable
     renderGauge(view.numbers)
     renderTimeline(view.timeline)
+}
+
+function renderLimitLink(tab) {
+    if (!tab) {
+        dom.stateChip.removeAttribute('href')
+        dom.stateChip.removeAttribute('title')
+        return
+    }
+    dom.stateChip.href = `#${tab}`
+    dom.stateChip.title = t(LimitLinkTitles[tab])
 }
 
 function adaptiveModeShown() {
@@ -1387,6 +1401,14 @@ dom.themeToggle.addEventListener('click', () => setTheme(themeCycle[(themeCycle.
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderPreferences)
 
 dom.mobileMenuButton.addEventListener('click', () => setMobileMenu(!mobileMenuOpen()))
+for (const link of dom.homeLinks) {
+    link.addEventListener('click', (event) => {
+        if (currentTab() !== defaultTab || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+        event.preventDefault()
+        if (location.hash !== link.hash) history.replaceState(null, '', link.hash)
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+    })
+}
 dom.sectionNav.addEventListener('click', (event) => {
     const link = event.target.closest('[data-tab]')
     if (!mobileMenuOpen() || link?.hash !== location.hash || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return

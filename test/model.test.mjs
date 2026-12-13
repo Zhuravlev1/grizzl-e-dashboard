@@ -134,6 +134,72 @@ describe('toView', () => {
     }
 })
 
+describe('why the charger holds back', () => {
+    const midnight = 1_796_774_400
+    const at = (hours, minutes = 0) => midnight + (hours * 60 + minutes) * 60
+    const overnightSchedule1 = { sh1Enabled: 1, sh1Start: 1380, sh1Stop: 420, suspendLimits: 0 }
+
+    for (const { case: name, patch, hint, tab } of [
+        {
+            case: 'schedule 1 opens later tonight',
+            patch: { ...overnightSchedule1, state: 5, subState: 5, systemTime: at(21, 47) },
+            hint: 'Starts at 23:00 · in 1 h 13 min\nSchedule 1: 23:00–07:00 next day',
+            tab: 'schedule',
+        },
+        {
+            case: 'schedule 1 already closed for today',
+            patch: { sh1Enabled: 1, sh1Start: 60, sh1Stop: 300, suspendLimits: 0, state: 3, subState: 5, systemTime: at(6) },
+            hint: 'Starts tomorrow at 01:00 · in 19 h\nSchedule 1: 01:00 – 05:00',
+            tab: 'schedule',
+        },
+        {
+            case: 'schedule 1 caps the current inside its window',
+            patch: { ...overnightSchedule1, sh1CurrentEnable: 1, sh1CurrentValue: 16, state: 4, subState: 5, systemTime: at(23, 30) },
+            hint: 'Schedule 1 holds the current at 16 A until 07:00.',
+            tab: 'schedule',
+        },
+        {
+            case: 'schedule 2 used up its energy cap',
+            patch: { sh2Enabled: 1, sh2Start: 1380, sh2Stop: 420, sh2EnergyValue: 10, suspendLimits: 0, state: 5, subState: 8, systemTime: at(2) },
+            hint: 'Schedule 2 reached its energy cap of 10.0 kWh.\nStarts at 23:00 · in 21 h',
+            tab: 'schedule',
+        },
+        {
+            case: 'the session energy limit is reached',
+            patch: { energyLimit: 12, state: 5, subState: 2 },
+            hint: 'The session reached its energy limit of 12.0 kWh.',
+            tab: 'schedule',
+        },
+        {
+            case: 'charging is paused here',
+            patch: { evseEnabled: 1, state: 6, subState: 1 },
+            hint: 'Select Allow charging under Controls to resume.',
+            tab: '',
+        },
+        {
+            case: 'adaptive mode lowers the current',
+            patch: { state: 4, subState: 10 },
+            hint: 'Adaptive mode lowers the current while the grid voltage sags.',
+            tab: 'advanced',
+        },
+        { case: 'nothing limits it', patch: { state: 4, subState: 0 }, hint: '', tab: '' },
+        { case: 'the charger is in error', patch: { state: 7, subState: 5 }, hint: '', tab: '' },
+    ]) {
+        it(`explains it when ${name}`, () => {
+            const view = toView({ ...snapshot, ...patch })
+
+            assert.equal(view.text.limitHint, hint)
+            assert.equal(view.limitTab, tab)
+        })
+    }
+
+    it('says it waits for the schedule when the charger calls a schedule stop complete', () => {
+        const view = toView({ ...snapshot, ...overnightSchedule1, state: 5, subState: 5, pilot: 1, systemTime: at(21, 47) })
+
+        assert.equal(view.text.stateLabel, 'Waiting for schedule')
+    })
+})
+
 describe('limits the charger reports as unset', () => {
     for (const { case: name, raw, shown, hours, minutes, money } of [
         { case: 'a time limit of 500000 s or more', raw: { timeLimit: 500_000 }, shown: { timeLimit: 'Not set' }, hours: '', minutes: '' },

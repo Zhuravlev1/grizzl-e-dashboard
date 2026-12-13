@@ -67,7 +67,34 @@ export const RegistrationStates = Object.freeze([
 ])
 
 const errorState = 7
-const externalLimitCode = 9
+const LimitCodes = Object.freeze({
+    User: 1,
+    Energy: 2,
+    Time: 3,
+    Cost: 4,
+    Schedule1: 5,
+    Schedule1EnergyCap: 6,
+    Schedule2: 7,
+    Schedule2EnergyCap: 8,
+    External: 9,
+    Adaptive: 10,
+})
+const ScheduleLimits = Object.freeze({
+    [LimitCodes.Schedule1]: { index: 0, prefix: 'sh1', energyCap: false },
+    [LimitCodes.Schedule1EnergyCap]: { index: 0, prefix: 'sh1', energyCap: true },
+    [LimitCodes.Schedule2]: { index: 1, prefix: 'sh2', energyCap: false },
+    [LimitCodes.Schedule2EnergyCap]: { index: 1, prefix: 'sh2', energyCap: true },
+})
+const LimitTabs = Object.freeze({
+    [LimitCodes.Energy]: 'schedule',
+    [LimitCodes.Time]: 'schedule',
+    [LimitCodes.Cost]: 'schedule',
+    [LimitCodes.Schedule1]: 'schedule',
+    [LimitCodes.Schedule1EnergyCap]: 'schedule',
+    [LimitCodes.Schedule2]: 'schedule',
+    [LimitCodes.Schedule2EnergyCap]: 'schedule',
+    [LimitCodes.Adaptive]: 'advanced',
+})
 const minutesPerDay = 1440
 const secondsPerDay = 86_400
 const sensorMissingBelow = -50
@@ -217,8 +244,12 @@ function plugLabel(pilot) {
     return t('plug.unknown')
 }
 
+function windowTime({ start, stop }) {
+    return start > stop ? t('schedule.overnight', { start: formatClock(start), end: formatClock(stop) }) : formatWindow(start, stop)
+}
+
 function describeWindow({ start, stop, enabled, value }) {
-    const time = start > stop ? t('schedule.overnight', { start: formatClock(start), end: formatClock(stop) }) : formatWindow(start, stop)
+    const time = windowTime({ start, stop })
     const state = t(enabled ? 'common.on' : 'common.off')
     return [time, state, value && t('units.valueCurrencyPerKwh', { value })].filter(Boolean).join(' · ')
 }
@@ -256,6 +287,47 @@ export function describeSchedule(timeline, { clockUnavailable, override, activeR
     const nextRate = nextRates[0]?.name ?? t('rates.primaryRate')
     const time = next <= now ? t('schedule.tomorrowAt', { time: formatClock(next) }) : formatClock(next)
     return { summary, transition: t(waiting ? 'schedule.forecastOpens' : 'schedule.forecastNext', { time, window: nextWindow, rate: nextRate }) }
+}
+
+function formatSpan(totalMinutes) {
+    const hours = Math.floor(totalMinutes / 60)
+    const minutes = totalMinutes % 60
+    if (hours === 0) return t('duration.minutes', { minutes })
+    return minutes === 0 ? t('duration.hours', { hours }) : t('duration.hoursMinutes', { hours, minutes })
+}
+
+function describeStart(start, now) {
+    const wait = formatSpan((start - now + minutesPerDay) % minutesPerDay || minutesPerDay)
+    return t(start > now ? 'limitDetail.startsAt' : 'limitDetail.startsTomorrowAt', { time: formatClock(start), wait })
+}
+
+function describeScheduleLimit(raw, timeline, clockUnavailable, { index, prefix, energyCap }) {
+    const schedule = timeline.schedules[index]
+    const name = schedule.name
+    const opensNext = clockUnavailable ? [] : [describeStart(schedule.start, timeline.now)]
+    if (energyCap) {
+        return [t('limitDetail.scheduleEnergyCap', { name, cap: withUnit(raw[`${prefix}EnergyValue`], 1, 'units.valueKwh') }), ...opensNext].join('\n')
+    }
+    const window = t('limitDetail.scheduleWindow', { name, window: windowTime(schedule) })
+    const inside = !clockUnavailable && activeWindows([schedule], timeline.now).length > 0
+    if (!inside) return [...opensNext, window].join('\n')
+    if (raw[`${prefix}CurrentEnable`] !== 1) return window
+    return t('limitDetail.scheduleCap', { name, amps: formatNumber(raw[`${prefix}CurrentValue`], 0), time: formatClock(schedule.stop) })
+}
+
+function describeLimit(raw, timeline, clockUnavailable, limits) {
+    const code = raw.subState
+    if (raw.state === errorState) return ''
+    if (code in ScheduleLimits) return describeScheduleLimit(raw, timeline, clockUnavailable, ScheduleLimits[code])
+    if (code === LimitCodes.User) {
+        return raw.evseEnabled === 1 ? t('limitDetail.paused') : t('limitDetail.userCurrent', { amps: formatNumber(raw.currentSet, 0) })
+    }
+    if (code === LimitCodes.Energy) return t('limitDetail.energy', { limit: limits.energy })
+    if (code === LimitCodes.Time) return t('limitDetail.time', { limit: limits.time })
+    if (code === LimitCodes.Cost) return t('limitDetail.cost', { limit: limits.cost })
+    if (code === LimitCodes.External) return t('limitDetail.external', { amps: formatNumber(raw.currentSet, 0) })
+    if (code === LimitCodes.Adaptive) return t('limitDetail.adaptive')
+    return ''
 }
 
 export function toView(raw) {
@@ -296,7 +368,13 @@ export function toView(raw) {
     const clockUnavailable = Boolean(raw.timeMsg) || !isNumber(raw.systemTime) || raw.systemTime <= 0
     const schedule = describeSchedule(timeline, { clockUnavailable, override: raw.suspendLimits === 1, activeRate })
     const detail = raw.subState in reasons ? t(reasons[raw.subState]) : t('common.code', { code: raw.subState })
-    const waitingForSchedule = !['charging', 'error', 'paused', 'complete'].includes(state.tone) && [5, 7].includes(raw.subState)
+    const limits = {
+        time: timeLimit === null ? t('common.notSet') : formatHoursMinutes(timeLimit),
+        energy: withUnit(raw.energyLimit, 1, 'units.valueKwh'),
+        cost: moneyLimit === null ? t('common.notSet') : `${formatNumber(moneyLimit, 2)} ${currency}`,
+    }
+    const waitingForSchedule =
+        !['charging', 'error', 'paused'].includes(state.tone) && [LimitCodes.Schedule1, LimitCodes.Schedule2].includes(raw.subState)
     const stateLabel = state.tone === 'paused' && raw.evseEnabled === 1
         ? 'status.paused'
         : waitingForSchedule ? 'status.waiting'
@@ -311,7 +389,8 @@ export function toView(raw) {
         activeRate,
         clockUnavailable,
         firmwareUnverified: raw.verFWStatus === 0,
-        externalLimit: raw.state !== errorState && raw.subState === externalLimitCode,
+        externalLimit: raw.state !== errorState && raw.subState === LimitCodes.External,
+        limitTab: raw.state === errorState ? '' : (LimitTabs[raw.subState] ?? ''),
         adaptiveMode: adaptive?.key ?? 'off',
         numbers: {
             powerKw: raw.powerMeas / 1000,
@@ -327,7 +406,7 @@ export function toView(raw) {
             detail,
             scheduleSummary: schedule.summary,
             scheduleTransition: schedule.transition,
-            homeSchedule: waitingForSchedule ? schedule.transition || schedule.summary : '',
+            limitHint: describeLimit(raw, timeline, clockUnavailable, limits),
             sh1WindowSummary: describeWindow(timeline.schedules[0]),
             sh2WindowSummary: describeWindow(timeline.schedules[1]),
             rate2WindowSummary: describeWindow(timeline.rates[0]),
@@ -364,9 +443,9 @@ export function toView(raw) {
             counterACost: formatNumber(raw.IEM1_money, 2),
             counterBEnergy: formatNumber(raw.IEM2, 1),
             counterBCost: formatNumber(raw.IEM2_money, 2),
-            timeLimit: timeLimit === null ? t('common.notSet') : formatHoursMinutes(timeLimit),
-            energyLimit: withUnit(raw.energyLimit, 1, 'units.valueKwh'),
-            moneyLimit: moneyLimit === null ? t('common.notSet') : `${formatNumber(moneyLimit, 2)} ${currency}`,
+            timeLimit: limits.time,
+            energyLimit: limits.energy,
+            moneyLimit: limits.cost,
             sh1Current: withUnit(raw.sh1CurrentValue, 0, 'units.valueA'),
             sh1Energy: withUnit(raw.sh1EnergyValue, 1, 'units.valueKwh'),
             sh2Current: withUnit(raw.sh2CurrentValue, 0, 'units.valueA'),
@@ -489,11 +568,7 @@ export function clockDrift(systemTime, nowMs, deviceOffsetMinutes) {
 
 export function describeClockDrift(driftSeconds, toleranceSeconds = 300) {
     if (!isNumber(driftSeconds) || Math.abs(driftSeconds) < toleranceSeconds) return ''
-    const minutes = Math.round(Math.abs(driftSeconds) / 60)
-    const hours = Math.floor(minutes / 60)
-    const rest = minutes % 60
-    const amount =
-        hours === 0 ? t('duration.minutes', { minutes: rest }) : rest === 0 ? t('duration.hours', { hours }) : t('duration.hoursMinutes', { hours, minutes: rest })
+    const amount = formatSpan(Math.round(Math.abs(driftSeconds) / 60))
     return driftSeconds > 0 ? t('clock.ahead', { amount }) : t('clock.behind', { amount })
 }
 

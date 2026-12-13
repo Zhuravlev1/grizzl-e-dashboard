@@ -64,10 +64,12 @@
     <div class="content">
         <header class="topbar">
             <div class="topbar-title">
-                <svg class="brand-mark brand-mark-compact" viewBox="0 0 32 32" aria-hidden="true">
-                <rect width="32" height="32" rx="9"/>
-                <path d="M18.4 4.5 8.6 18h6.3l-2.3 9.5L23.4 13h-6.3l1.3-8.5Z"/>
-            </svg>
+                <a class="brand-mark-compact" href="#home" aria-label="Home" data-i18n-aria-label="tabs.home">
+                    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+                        <rect width="32" height="32" rx="9"/>
+                        <path d="M18.4 4.5 8.6 18h6.3l-2.3 9.5L23.4 13h-6.3l1.3-8.5Z"/>
+                    </svg>
+                </a>
                 <div>
                     <h1 class="page-title" id="page-title" tabindex="-1" data-i18n="tabs.home">Home</h1>
                     <p class="page-sub" id="page-sub"></p>
@@ -114,8 +116,8 @@
                     <div class="hero-info">
                         <div class="eyebrow" data-i18n="status.title">Status</div>
                         <h2 class="state" id="state-heading"><span class="status-dot" aria-hidden="true"></span><span data-text="stateLabel" data-i18n="connection.connecting">Connecting</span></h2>
-                        <span class="state-chip" data-text="detail">—</span>
-                        <p class="hint" data-text="homeSchedule" data-empty-hide hidden></p>
+                        <a class="state-chip" id="state-chip" data-text="detail">—</a>
+                        <p class="hint limit-hint" data-text="limitHint" data-empty-hide hidden></p>
                         <p class="hero-power"><strong data-text="power">—</strong> <span data-i18n="status.kwNow">kW now</span></p>
                         <div class="plug" id="plug" data-plugged="false">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7ZM12 17v5"/></svg>
@@ -505,11 +507,7 @@
         </div>
 
         <div class="panel layout" id="panel-network" data-panel="network" role="region" aria-labelledby="page-title" hidden>
-            <section style="--i: 0" class="card network span-12" aria-labelledby="network-heading">
-                <header class="card-head">
-                    <h2 class="eyebrow" id="network-heading" data-i18n="tabs.network">Network</h2>
-                </header>
-
+            <section style="--i: 0" class="card network span-12" aria-labelledby="wifi-settings-heading">
                 <p class="empty" id="network-status" data-i18n="network.loading">Loading network settings…</p>
 
                 <fieldset class="network-grid" id="network-grid" hidden>
