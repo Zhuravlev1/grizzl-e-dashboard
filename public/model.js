@@ -217,6 +217,47 @@ function plugLabel(pilot) {
     return t('plug.unknown')
 }
 
+function describeWindow({ start, stop, enabled, value }) {
+    const time = start > stop ? t('schedule.overnight', { start: formatClock(start), end: formatClock(stop) }) : formatWindow(start, stop)
+    const state = t(enabled ? 'common.on' : 'common.off')
+    return [time, state, value && t('units.valueCurrencyPerKwh', { value })].filter(Boolean).join(' · ')
+}
+
+function activeWindows(windows, minute) {
+    return windows.filter(({ start, stop }) => splitWindow(start, stop).some(([from, to]) => minute >= from && minute < to))
+}
+
+export function describeSchedule(timeline, { clockUnavailable, override, activeRate }) {
+    if (clockUnavailable) return { summary: t('schedule.forecastNoClock'), transition: '' }
+
+    const isEnabledWindow = ({ enabled, start, stop }) => enabled && start !== stop
+    const schedules = override ? [] : timeline.schedules.filter(isEnabledWindow)
+    const rates = timeline.rates.filter(isEnabledWindow)
+    const now = timeline.now
+    const active = activeWindows(schedules, now)
+    const rate = t(RateNames[activeRate])
+    const starts = schedules.map(({ start }) => start)
+    const boundaries = [...schedules, ...rates].flatMap(({ start, stop }) => [start, stop])
+    const until = (minute) => (minute - now + minutesPerDay - 1) % minutesPerDay
+    const waiting = active.length === 0 && starts.length > 0
+    const next = (waiting ? starts : boundaries).sort((left, right) => until(left) - until(right))[0]
+    const nextActive = activeWindows(schedules, next)
+    const nextRates = activeWindows(rates, next)
+    const overlap = active.length > 1 || nextActive.length > 1 || activeWindows(rates, now).length > 1 || nextRates.length > 1
+    const scheduled = active.length > 0
+        ? t('schedule.forecastActive', { name: active.map(({ name }) => name).join(', ') })
+        : t(waiting ? 'schedule.forecastWaiting' : 'schedule.forecastNoWindows')
+    const status = override ? t('schedule.forecastOverride') : scheduled
+    const summary = t('schedule.forecastSummary', { status, rate })
+    if (overlap) return { summary, transition: t('schedule.forecastOverlap') }
+    if (next === undefined) return { summary, transition: '' }
+
+    const nextWindow = nextActive[0]?.name ?? t(schedules.length > 0 ? 'schedule.forecastWaiting' : 'schedule.forecastNoWindows')
+    const nextRate = nextRates[0]?.name ?? t('rates.primaryRate')
+    const time = next <= now ? t('schedule.tomorrowAt', { time: formatClock(next) }) : formatClock(next)
+    return { summary, transition: t(waiting ? 'schedule.forecastOpens' : 'schedule.forecastNext', { time, window: nextWindow, rate: nextRate }) }
+}
+
 export function toView(raw) {
     const state = ChargerStates[raw.state] ?? { label: 'state.unknown', tone: 'idle' }
     const reasons = raw.state === errorState ? ErrorReasons : LimitReasons
@@ -229,6 +270,37 @@ export function toView(raw) {
     const clockMinutes = Math.floor(chargerSecondsOfDay(raw.systemTime) / 60)
     const timeLimit = limitOrNull(raw.timeLimit, (value) => value >= unsetTimeLimitFrom)
     const moneyLimit = limitOrNull(raw.moneyLimit, (value) => value > unsetMoneyLimitAbove)
+    const timeline = {
+        now: clockMinutes,
+        rates: [
+            {
+                name: t('rates.rate2'),
+                value: formatNumber(rates[1], 2),
+                start: toMinutes(raw.tarifAStart),
+                stop: toMinutes(raw.tarifAStop),
+                enabled: raw.tarifAEnable === 1,
+            },
+            {
+                name: t('rates.rate3'),
+                value: formatNumber(rates[2], 2),
+                start: toMinutes(raw.tarifBStart),
+                stop: toMinutes(raw.tarifBStop),
+                enabled: raw.tarifBEnable === 1,
+            },
+        ],
+        schedules: [
+            { name: t('schedule.schedule1'), start: toMinutes(raw.sh1Start), stop: toMinutes(raw.sh1Stop), enabled: raw.sh1Enabled === 1 },
+            { name: t('schedule.schedule2'), start: toMinutes(raw.sh2Start), stop: toMinutes(raw.sh2Stop), enabled: raw.sh2Enabled === 1 },
+        ],
+    }
+    const clockUnavailable = Boolean(raw.timeMsg) || !isNumber(raw.systemTime) || raw.systemTime <= 0
+    const schedule = describeSchedule(timeline, { clockUnavailable, override: raw.suspendLimits === 1, activeRate })
+    const detail = raw.subState in reasons ? t(reasons[raw.subState]) : t('common.code', { code: raw.subState })
+    const waitingForSchedule = !['charging', 'error', 'paused', 'complete'].includes(state.tone) && [5, 7].includes(raw.subState)
+    const stateLabel = state.tone === 'paused' && raw.evseEnabled === 1
+        ? 'status.paused'
+        : waitingForSchedule ? 'status.waiting'
+          : raw.state === 2 && raw.pilot === 0 ? 'status.unplugged' : state.label
 
     return {
         tone: state.tone,
@@ -237,7 +309,7 @@ export function toView(raw) {
         cloudConnected: raw.ocppconnected === 1,
         signalBars: signal.bars,
         activeRate,
-        clockUnavailable: Boolean(raw.timeMsg),
+        clockUnavailable,
         firmwareUnverified: raw.verFWStatus === 0,
         externalLimit: raw.state !== errorState && raw.subState === externalLimitCode,
         adaptiveMode: adaptive?.key ?? 'off',
@@ -251,8 +323,15 @@ export function toView(raw) {
             adaptiveVoltageMin: adaptiveVoltageFloor(raw.minVoltage),
         },
         text: {
-            stateLabel: t(state.label, { state: raw.state }),
-            detail: raw.subState in reasons ? t(reasons[raw.subState]) : t('common.code', { code: raw.subState }),
+            stateLabel: t(stateLabel, { state: raw.state }),
+            detail,
+            scheduleSummary: schedule.summary,
+            scheduleTransition: schedule.transition,
+            homeSchedule: waitingForSchedule ? schedule.transition || schedule.summary : '',
+            sh1WindowSummary: describeWindow(timeline.schedules[0]),
+            sh2WindowSummary: describeWindow(timeline.schedules[1]),
+            rate2WindowSummary: describeWindow(timeline.rates[0]),
+            rate3WindowSummary: describeWindow(timeline.rates[1]),
             plugLabel: plugLabel(raw.pilot),
             power: formatNumber(raw.powerMeas / 1000, 2),
             current: formatNumber(raw.curMeas1, 1),
@@ -361,29 +440,7 @@ export function toView(raw) {
             cloudEnabled: raw.ocppEnabled === 1,
             cloudOfflineStart: raw.ocppOfflineAva === 1,
         },
-        timeline: {
-            now: clockMinutes,
-            rates: [
-                {
-                    name: t('rates.rate2'),
-                    value: formatNumber(rates[1], 2),
-                    start: toMinutes(raw.tarifAStart),
-                    stop: toMinutes(raw.tarifAStop),
-                    enabled: raw.tarifAEnable === 1,
-                },
-                {
-                    name: t('rates.rate3'),
-                    value: formatNumber(rates[2], 2),
-                    start: toMinutes(raw.tarifBStart),
-                    stop: toMinutes(raw.tarifBStop),
-                    enabled: raw.tarifBEnable === 1,
-                },
-            ],
-            schedules: [
-                { name: t('schedule.schedule1'), start: toMinutes(raw.sh1Start), stop: toMinutes(raw.sh1Stop), enabled: raw.sh1Enabled === 1 },
-                { name: t('schedule.schedule2'), start: toMinutes(raw.sh2Start), stop: toMinutes(raw.sh2Stop), enabled: raw.sh2Enabled === 1 },
-            ],
-        },
+        timeline,
     }
 }
 

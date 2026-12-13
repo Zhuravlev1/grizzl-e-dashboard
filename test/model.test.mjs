@@ -7,6 +7,7 @@ import {
     clockDrift,
     describeClockDrift,
     describeCounterReset,
+    describeSchedule,
     deviceClock,
     formatDuration,
     liveSessionStart,
@@ -24,6 +25,39 @@ const readFixture = async (name) => JSON.parse(await readFile(new URL(`./fixture
 
 const snapshot = await readFixture('main.json')
 const log = await readFixture('sessions.json')
+
+describe('schedule forecast', () => {
+    const schedule = { name: 'Schedule 1', start: 1380, stop: 420, enabled: true }
+    const rate = { name: 'Rate 2', start: 1320, stop: 360, enabled: true }
+
+    for (const { case: name, now, options, schedules, transition } of [
+        {
+            case: 'finds the overnight opening even when the rate changes earlier',
+            now: 1200,
+            options: { activeRate: 0 },
+            schedules: [schedule],
+            transition: 'Schedule 1 opens 23:00 · Rate 2',
+        },
+        {
+            case: 'uses the next day for a morning stop',
+            now: 1410,
+            options: { activeRate: 1 },
+            schedules: [schedule],
+            transition: 'Next change tomorrow at 06:00 · Schedule 1 · Primary rate',
+        },
+        {
+            case: 'flags overlapping schedules at the next transition',
+            now: 1410,
+            options: { activeRate: 1 },
+            schedules: [schedule, { ...schedule, name: 'Schedule 2', start: 1440 - 15 }],
+            transition: 'Schedule or rate windows overlap. The next change is uncertain.',
+        },
+    ]) {
+        it(name, () => {
+            assert.equal(describeSchedule({ now, schedules, rates: [rate] }, options).transition, transition)
+        })
+    }
+})
 
 describe('toView', () => {
     it('reads a charging snapshot the way the charger page shows it', () => {

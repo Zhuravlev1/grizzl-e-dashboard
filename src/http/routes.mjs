@@ -6,9 +6,15 @@ const guarded = (handler) => async (request) => {
     return handler(await readJson(request))
 }
 
-export function createRoutes({ statusService, settingsService, networkService, eventLogService, chargeService }) {
+export function createRoutes({ statusService, settingsService, networkService, eventLogService, chargeService, demo }) {
     return new Map([
-        ['GET /api/status', async () => ({ body: await statusService.current() })],
+        [
+            'GET /api/status',
+            async () => {
+                const status = await statusService.current()
+                return { body: demo ? { ...status, demo: true } : status }
+            },
+        ],
         ['GET /api/events', async () => ({ body: await eventLogService.entries() })],
         ['GET /api/charges', async () => ({ body: { data: chargeService.list() } })],
         [

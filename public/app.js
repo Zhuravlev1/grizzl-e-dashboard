@@ -1,4 +1,4 @@
-import { chargeChart, toChargeDetail, toChargeRow } from './charges.js'
+import { chargeChart, filterCharges, toChargeDetail, toChargeRow } from './charges.js'
 import { EventFilters, toEventLog } from './events.js'
 import {
     adaptiveVoltageFloor,
@@ -27,6 +27,7 @@ localizeTree(document.body)
 delete document.documentElement.dataset.localizing
 
 const pollIntervalMs = 2000
+const mobileNavigation = matchMedia('(max-width: 620px)')
 const staleAfterMs = 6000
 const offlineAfterMs = 20_000
 const sessionsRefreshMs = 60_000
@@ -88,12 +89,25 @@ const dom = {
     controls: [...document.querySelectorAll('[data-control]')],
     ranges: [...document.querySelectorAll('input[type="range"]')],
     connectionLabel: byId('connection-label'),
+    demoNotice: byId('demo-notice'),
     notice: byId('connection-notice'),
     cloudPill: byId('cloud-pill'),
     plug: byId('plug'),
     sessionSince: byId('session-since'),
     currentRange: byId('current-limit'),
-    currentRangeValue: byId('current-limit-value'),
+    currentStepper: byId('current-limit-value'),
+    chargingAction: byId('charging-action'),
+    chargingHint: byId('charging-hint'),
+    writeActions: [...document.querySelectorAll('[data-action]')],
+    historyViews: [...document.querySelectorAll('[data-history-view]')],
+    historyViewInputs: [...document.querySelectorAll('input[name="history-view"]')],
+    chargeFrom: byId('charge-from'),
+    chargeTo: byId('charge-to'),
+    chargeDatesClear: byId('clear-charge-dates'),
+    chargeTotals: byId('charge-totals'),
+    chargeHead: byId('charge-head'),
+    chargesStatus: byId('charges-status'),
+    networkConnection: byId('network-connection'),
     currentSelects: [...document.querySelectorAll('.current-select')],
     gaugeFill: byId('gauge-fill'),
     gaugeLimit: byId('gauge-limit'),
@@ -180,6 +194,9 @@ const dom = {
     pageSub: byId('page-sub'),
     panels: [...document.querySelectorAll('[data-panel]')],
     tabLinks: [...document.querySelectorAll('[data-tab]')],
+    sidebar: byId('sidebar'),
+    mobileMenuButton: byId('mobile-menu-button'),
+    sectionNav: byId('section-nav'),
     themeToggle: byId('theme-toggle'),
     themeColor: document.querySelector('meta[name="theme-color"]'),
 }
@@ -211,6 +228,12 @@ const live = {
     eventFilter: EventFilters.Key,
     eventPage: 0,
     charges: null,
+    chargesLoadedAt: 0,
+    chargesLoading: false,
+    chargesKey: '',
+    chargeRequest: null,
+    chargeOpener: null,
+    historyView: 'charges',
     chargesError: null,
     openCharge: null,
     chargeSeries: 'current',
@@ -327,21 +350,49 @@ function fitStateHeading() {
     dom.stateHeading.style.setProperty('--state-ems', labelEms(dom.stateHeading, dom.stateHeading.textContent.trim()).toFixed(3))
 }
 
-function render(view) {
-    document.body.dataset.tone = view.tone
-    for (const node of dom.texts) node.textContent = view.text[node.dataset.text] ?? '—'
-    fitStateHeading()
+function renderWriteAvailability(view) {
+    const offline = connectionStatus() !== 'live'
+    for (const input of dom.controls) {
+        const control = input.dataset.control
+        const external = control === 'currentSet' && view?.externalLimit
+        input.disabled = offline || Boolean(external || editor.pendingFor(control))
+    }
+    for (const button of dom.writeActions) button.disabled = offline || button.hasAttribute('aria-busy')
+    dom.chargingAction.disabled = offline
+    dom.chargingAction.setAttribute('aria-disabled', String(offline || Boolean(editor.pendingFor('charging'))))
+}
 
-    dom.currentRange.min = String(view.numbers.minA)
-    dom.currentRange.max = String(view.numbers.maxA)
+function renderControls(view = live.raw && toView(live.raw)) {
+    if (!view) return
+    for (const input of [dom.currentRange, dom.currentStepper]) {
+        input.min = String(view.numbers.minA)
+        input.max = String(view.numbers.maxA)
+    }
     for (const select of dom.currentSelects) fillCurrentSelect(select, view)
     for (const input of dom.controls) {
         if (editor.isTyping(input)) continue
         const control = input.dataset.control
         bindControl(input, editor.valueFor(control, view.controls[control]))
     }
-    if (!editor.isTyping(dom.currentRange)) dom.currentRangeValue.textContent = dom.currentRange.value
+    const charging = editor.valueFor('charging', view.controls.charging)
+    const paused = charging === 'paused'
+    const action = t(paused ? 'controls.allow' : 'controls.pause')
+    if (dom.chargingAction.textContent !== action) dom.chargingAction.textContent = action
+    dom.chargingHint.hidden = !paused || view.controls.ignoreLimits
+    renderWriteAvailability(view)
     paintRanges()
+    renderAdaptive()
+}
+
+function render(view) {
+    document.body.dataset.tone = view.tone
+    for (const node of dom.texts) {
+        const text = view.text[node.dataset.text] ?? '—'
+        if (node.textContent !== text) node.textContent = text
+        if (node.hasAttribute('data-empty-hide')) node.hidden = !text
+    }
+    fitStateHeading()
+    renderControls(view)
 
     dom.plug.dataset.plugged = String(view.plugged)
     dom.sessionSince.hidden = !view.sessionActive
@@ -350,14 +401,14 @@ function render(view) {
     for (const rate of dom.rates) rate.dataset.active = String(Number(rate.dataset.rate) === view.activeRate)
     dom.clockWarning.hidden = !view.clockUnavailable
     dom.firmwareWarning.hidden = !view.firmwareUnverified
-    dom.currentRange.disabled = view.externalLimit
     dom.externalLimitNote.hidden = !view.externalLimit
     dom.externalLimitNote.textContent = t('controls.externalLimitNote', {
         amps: view.text.limit,
     })
     dom.firmwareCheck.dataset.tone = view.firmwareUnverified ? 'warn' : ''
 
-    renderAdaptive()
+    renderNetworkConnection()
+    dom.timelineNow.hidden = view.clockUnavailable
     renderGauge(view.numbers)
     renderTimeline(view.timeline)
 }
@@ -720,7 +771,7 @@ function historyDay(day) {
 }
 
 function renderHistory() {
-    dom.historyRefresh.disabled = live.eventsLoading
+    dom.historyRefresh.setAttribute('aria-disabled', String(live.eventsLoading))
     dom.historyRefresh.setAttribute('aria-busy', String(live.eventsLoading))
     for (const input of dom.historyFilters) input.checked = input.value === live.eventFilter
 
@@ -761,6 +812,7 @@ function renderHistory() {
 function chargeRow(charge) {
     const row = toChargeRow(charge)
     const when = element('span', 'charge-when', [element('span', 'session-date', row.day), element('span', 'session-time', row.window)])
+    if (charge.partial) when.append(element('span', 'charge-coverage', t('charges.partialLabel')))
     const energy = element('span', 'charge-energy', [row.energy, element('small', undefined, t('units.kwh'))])
     const button = element('button', 'charge-row', [
         when,
@@ -776,14 +828,36 @@ function chargeRow(charge) {
 }
 
 function renderCharges() {
-    if (live.chargesError) {
-        dom.chargesMeta.textContent = describeError(live.chargesError)
-        return
-    }
-    if (!live.charges) return
-    dom.chargesMeta.textContent = tc('charges.count', live.charges.length)
-    dom.chargeList.replaceChildren(...live.charges.map(chargeRow))
-    dom.chargesEmpty.hidden = live.charges.length > 0
+    const { value: from } = dom.chargeFrom
+    const { value: to } = dom.chargeTo
+    const invalid = Boolean(from && to && from > to)
+    dom.chargeDatesClear.hidden = !from && !to
+    dom.chargeTo.setAttribute('aria-invalid', String(invalid))
+    const status = invalid ? t('charges.invalidDates')
+        : live.chargesError ? t('charges.loadFailed', { reason: describeError(live.chargesError) })
+          : live.chargeRequest ? t('charges.loadingDetail')
+            : live.charges ? '' : t('charges.loading')
+    if (dom.chargesStatus.textContent !== status) dom.chargesStatus.textContent = status
+    dom.chargesStatus.hidden = !status
+
+    const { rows, energy, cost } = filterCharges(live.charges ?? [], from, to)
+    dom.chargesMeta.textContent = live.charges && !invalid ? tc('charges.count', rows.length) : ''
+    dom.chargeTotals.hidden = rows.length === 0
+    dom.chargeTotals.textContent = t('charges.totals', { energy: formatNumber(energy, 2), cost: formatNumber(cost, 2), currency })
+    dom.chargeHead.hidden = rows.length === 0
+    dom.chargesEmpty.hidden = invalid || rows.length > 0 || !live.charges
+    dom.chargesEmpty.textContent = t(from || to ? 'charges.noMatches' : 'charges.empty')
+
+    const key = JSON.stringify([locale(), rows])
+    if (key === live.chargesKey) return
+    live.chargesKey = key
+    const focused = dom.chargeList.contains(document.activeElement) ? document.activeElement.dataset.charge : undefined
+    dom.chargeList.replaceChildren(...rows.map(chargeRow))
+    if (focused) (findChargeRow(focused) ?? dom.chargeFrom).focus({ preventScroll: true })
+}
+
+function findChargeRow(id) {
+    return [...dom.chargeList.querySelectorAll('[data-charge]')].find((row) => row.dataset.charge === id)
 }
 
 function svgPath(commands, index) {
@@ -863,36 +937,73 @@ function renderChargeDetail() {
 
 async function loadCharge(id) {
     const { data } = await getJson(`/api/charge?id=${encodeURIComponent(id)}`)
-    live.openCharge = data
-    renderChargeDetail()
+    return data
 }
 
 async function openCharge(id) {
+    if (live.chargeRequest) return
+    const request = { id }
+    live.chargeRequest = request
+    live.chargesError = null
+    renderCharges()
     try {
-        await loadCharge(id)
-        if (!dom.chargeDialog.open) dom.chargeDialog.showModal()
+        const data = await loadCharge(id)
+        if (live.chargeRequest !== request || currentTab() !== 'history' || live.historyView !== 'charges') return
+        live.openCharge = data
+        live.chargeOpener = id
+        renderChargeDetail()
+        dom.chargeDialog.showModal()
     } catch (error) {
-        live.chargesError = error
-        renderCharges()
+        if (live.chargeRequest === request) live.chargesError = error
+    } finally {
+        if (live.chargeRequest === request) {
+            live.chargeRequest = null
+            renderCharges()
+        }
     }
 }
 
 async function refreshCharges() {
+    if (live.chargesLoading) return
+    live.chargesLoading = true
     try {
         const { data } = await getJson('/api/charges')
         live.charges = data
         live.chargesError = null
-        if (dom.chargeDialog.open && live.openCharge?.active) await loadCharge(live.openCharge.id)
+        if (dom.chargeDialog.open && live.openCharge?.active) {
+            const open = live.openCharge
+            const id = open.id
+            const detail = await loadCharge(id)
+            if (dom.chargeDialog.open && live.openCharge?.id === id && live.openCharge === open) {
+                live.openCharge = detail
+                renderChargeDetail()
+            }
+        }
     } catch (error) {
         live.chargesError = error
+    } finally {
+        live.chargesLoading = false
+        live.chargesLoadedAt = Date.now()
+        renderCharges()
+        scheduleHistory()
     }
-    renderCharges()
 }
 
-function scheduleEvents() {
+function scheduleHistory() {
     clearTimeout(live.eventsTimer)
     if (currentTab() !== 'history' || document.hidden) return
-    live.eventsTimer = setTimeout(refreshEvents, Math.max(0, live.eventsLoadedAt + eventsRefreshMs - Date.now()))
+    const charges = live.historyView === 'charges'
+    const loadedAt = charges ? live.chargesLoadedAt : live.eventsLoadedAt
+    const loading = charges ? live.chargesLoading : live.eventsLoading
+    if (loading) return
+    const refresh = charges ? refreshCharges : refreshEvents
+    const remaining = loadedAt + eventsRefreshMs - Date.now()
+    live.eventsTimer = setTimeout(refresh, Math.max(0, remaining))
+}
+
+function renderHistoryView() {
+    for (const section of dom.historyViews) section.hidden = section.dataset.historyView !== live.historyView
+    scheduleHistory()
 }
 
 async function refreshEvents() {
@@ -900,7 +1011,6 @@ async function refreshEvents() {
     if (live.eventsLoading) return
     live.eventsLoading = true
     renderHistory()
-    refreshCharges()
     try {
         const { data } = await getJson('/api/events', { timeoutMs: eventsTimeoutMs })
         live.eventRows = data
@@ -912,7 +1022,7 @@ async function refreshEvents() {
         live.eventsLoadedAt = Date.now()
     }
     renderHistory()
-    scheduleEvents()
+    scheduleHistory()
 }
 
 function maybeRefreshSessions(raw) {
@@ -958,6 +1068,7 @@ function renderNetwork(view) {
     })
 
     dom.unitMac.textContent = view.unitMac
+    renderNetworkConnection()
     dom.networkGrid.hidden = false
     dom.networkStatus.hidden = true
 }
@@ -972,6 +1083,15 @@ function renderNetworkSettings() {
     }
 }
 
+function renderNetworkConnection() {
+    const address = live.raw?.STA_IP_Addres
+    const joined = Boolean(address && address !== '0.0.0.0' && live.network?.stationEnabled)
+    const message = connectionStatus() !== 'live' ? t('network.connectionUnknown')
+        : joined ? t('network.connectedAddress', { address })
+          : t('network.connectionNoAddress')
+    if (dom.networkConnection.textContent !== message) dom.networkConnection.textContent = message
+}
+
 async function refreshNetwork() {
     try {
         const { data } = await getJson('/api/network')
@@ -981,6 +1101,7 @@ async function refreshNetwork() {
         live.networkError = error
     }
     if (!editor.networkBusy()) renderNetworkSettings()
+    return live.networkError === null
 }
 
 function currentTab() {
@@ -999,7 +1120,15 @@ function showTab() {
     dom.pageTitle.textContent = title
     dom.pageSub.textContent = t(Tabs[key].sub)
     document.title = `${title} · Grizzl-E`
-    scheduleEvents()
+    scheduleHistory()
+}
+
+function setMobileMenu(open) {
+    dom.mobileMenuButton.setAttribute('aria-expanded', String(open))
+}
+
+function mobileMenuOpen() {
+    return dom.mobileMenuButton.getAttribute('aria-expanded') === 'true'
 }
 
 function store(key, value) {
@@ -1089,21 +1218,33 @@ const ConnectionLabels = Object.freeze({
 function renderConnection() {
     const status = connectionStatus()
     document.body.dataset.connection = status
-    dom.connectionLabel.textContent = t(ConnectionLabels[status])
+    const label = t(ConnectionLabels[status])
+    if (dom.connectionLabel.textContent !== label) dom.connectionLabel.textContent = label
+    editor.setOnline(status === 'live')
+    renderWriteAvailability(live.view)
+    renderNetworkConnection()
 
     const troubled = status === 'stale' || status === 'offline'
     dom.notice.hidden = !troubled
     if (!troubled) return
     const reason = live.lastError ? describeError(live.lastError) : t('connection.waiting')
-    dom.notice.textContent = live.lastOkAt ? t('connection.stale', { reason, age: formatAge(Date.now() - live.lastOkAt) }) : reason
+    const age = Date.now() - live.lastOkAt
+    const notice = live.lastOkAt ? t('connection.lastReported', {
+        reason,
+        age: formatAge(age),
+        time: new Date(live.lastOkAt).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' }),
+    }) : reason
+    if (dom.notice.textContent !== notice) dom.notice.textContent = notice
 }
 
 async function poll() {
     clearTimeout(live.pollTimer)
     if (live.polling) return
     live.polling = true
+    const read = editor.startRead()
     try {
-        const { fetchedAt, data, charger, counterResets } = await getJson('/api/status')
+        const { fetchedAt, data, charger, counterResets, demo } = await getJson('/api/status')
+        dom.demoNotice.hidden = !demo
         live.counterResets = counterResets ?? {}
         renderCounterResets()
         live.raw = data
@@ -1115,6 +1256,8 @@ async function poll() {
         live.lastOkAt = Date.now()
         live.lastError = null
         const view = toView(data)
+        live.view = view
+        editor.observeControls(view.controls, read)
         render(view)
         renderClockDrift(data, view)
         record(data, fetchedAt)
@@ -1131,10 +1274,16 @@ async function poll() {
 
 for (const range of dom.ranges) {
     range.addEventListener('input', () => {
-        if (range === dom.currentRange) dom.currentRangeValue.textContent = range.value
+        if (range === dom.currentRange) dom.currentStepper.value = range.value
         paintRanges()
     })
 }
+
+dom.currentStepper.addEventListener('input', () => {
+    if (!dom.currentStepper.validity.valid) return
+    dom.currentRange.value = dom.currentStepper.value
+    paintRanges()
+})
 
 dom.chartFrame.addEventListener('pointerdown', (event) => inspectChartAt(event.clientX))
 dom.chartFrame.addEventListener('pointermove', (event) => inspectChartAt(event.clientX))
@@ -1156,7 +1305,7 @@ document.addEventListener('pointerdown', (event) => {
 for (const tab of dom.chartTabs) {
     tab.addEventListener('click', () => {
         live.series = tab.dataset.series
-        for (const other of dom.chartTabs) other.setAttribute('aria-selected', String(other === tab))
+        for (const other of dom.chartTabs) other.setAttribute('aria-pressed', String(other === tab))
         renderChart()
     })
 }
@@ -1167,13 +1316,27 @@ document.addEventListener('visibilitychange', () => {
         clearTimeout(live.eventsTimer)
     } else {
         poll()
-        scheduleEvents()
+        scheduleHistory()
     }
 })
 
 dom.adaptiveCard.addEventListener('change', renderAdaptive)
 dom.minVoltageSelect.addEventListener('change', renderAdaptive)
 dom.historyRefresh.addEventListener('click', refreshEvents)
+for (const input of dom.historyViewInputs) {
+    input.addEventListener('change', () => {
+        if (!input.checked) return
+        live.historyView = input.value
+        renderHistoryView()
+    })
+}
+for (const input of [dom.chargeFrom, dom.chargeTo]) input.addEventListener('change', renderCharges)
+dom.chargeDatesClear.addEventListener('click', () => {
+    dom.chargeFrom.value = ''
+    dom.chargeTo.value = ''
+    dom.chargeFrom.focus()
+    renderCharges()
+})
 function turnEventPage(step) {
     live.eventPage += step
     renderHistory()
@@ -1193,6 +1356,9 @@ for (const input of dom.chargeSeries) {
 dom.chargeDialog.addEventListener('close', () => {
     live.openCharge = null
     live.chargeInspectedAt = undefined
+    const row = findChargeRow(live.chargeOpener)
+    live.chargeOpener = null
+    if (currentTab() === 'history' && live.historyView === 'charges') (row ?? dom.chargeFrom).focus({ preventScroll: true })
 })
 dom.chargeChartFrame.addEventListener('pointerdown', (event) => inspectChargeAt(event.clientX))
 dom.chargeChartFrame.addEventListener('pointermove', (event) => inspectChargeAt(event.clientX))
@@ -1220,18 +1386,47 @@ for (const input of dom.historyFilters) {
 dom.themeToggle.addEventListener('click', () => setTheme(themeCycle[(themeCycle.indexOf(currentTheme()) + 1) % themeCycle.length]))
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderPreferences)
 
+dom.mobileMenuButton.addEventListener('click', () => setMobileMenu(!mobileMenuOpen()))
+dom.sectionNav.addEventListener('click', (event) => {
+    const link = event.target.closest('[data-tab]')
+    if (!mobileMenuOpen() || link?.hash !== location.hash || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    setMobileMenu(false)
+    dom.pageTitle.focus({ preventScroll: true })
+})
+dom.sidebar.addEventListener('focusout', (event) => {
+    if (event.relatedTarget && !dom.sidebar.contains(event.relatedTarget)) setMobileMenu(false)
+})
+document.addEventListener('pointerdown', (event) => {
+    if (mobileMenuOpen() && !dom.sidebar.contains(event.target)) setMobileMenu(false)
+})
+document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !mobileMenuOpen()) return
+    event.preventDefault()
+    setMobileMenu(false)
+    dom.mobileMenuButton.focus({ preventScroll: true })
+})
+mobileNavigation.addEventListener('change', ({ matches }) => {
+    setMobileMenu(false)
+    if (matches && dom.sectionNav.contains(document.activeElement)) dom.mobileMenuButton.focus({ preventScroll: true })
+})
+
 const editor = createEditor({
     refreshStatus: poll,
     refreshNetwork,
+    renderControls,
     networkSettings: () => live.network,
 })
 
 showTab()
 renderPreferences()
 editor.start()
+renderConnection()
 window.addEventListener('hashchange', () => {
+    const focusHeading = mobileMenuOpen()
+    setMobileMenu(false)
     showTab()
     window.scrollTo({ top: 0 })
+    if (focusHeading) dom.pageTitle.focus({ preventScroll: true })
 })
 renderChart()
 poll()

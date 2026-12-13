@@ -17,7 +17,7 @@
 <div class="ambient" aria-hidden="true"></div>
 
 <div class="shell">
-    <aside class="sidebar">
+    <aside class="sidebar" id="sidebar">
         <a class="brand" href="#home">
             <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
                 <rect width="32" height="32" rx="9"/>
@@ -28,7 +28,14 @@
                 <span class="brand-sub" data-text="model" data-i18n="common.charger">Charger</span>
             </span>
         </a>
-        <nav class="nav" aria-label="Sections" data-i18n-aria-label="tabs.sections">
+        <button type="button" class="solid-button mobile-menu-button" id="mobile-menu-button" aria-expanded="false" aria-controls="section-nav">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="menu-open-icon" d="M4 6h16M4 12h16M4 18h16"/>
+                <path class="menu-close-icon" d="m6 6 12 12M18 6 6 18"/>
+            </svg>
+            <span data-i18n="tabs.menu">Menu</span>
+        </button>
+        <nav class="nav" id="section-nav" aria-label="Sections" data-i18n-aria-label="tabs.sections">
             <a href="#home" data-tab="home" aria-controls="panel-home">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></svg>
                 <span class="nav-label" data-i18n="tabs.home">Home</span>
@@ -62,7 +69,7 @@
                 <path d="M18.4 4.5 8.6 18h6.3l-2.3 9.5L23.4 13h-6.3l1.3-8.5Z"/>
             </svg>
                 <div>
-                    <h1 class="page-title" id="page-title" data-i18n="tabs.home">Home</h1>
+                    <h1 class="page-title" id="page-title" tabindex="-1" data-i18n="tabs.home">Home</h1>
                     <p class="page-sub" id="page-sub"></p>
                 </div>
             </div>
@@ -83,7 +90,8 @@
             </div>
         </header>
 
-        <p class="notice" id="connection-notice" role="alert" hidden></p>
+        <p class="notice demo-notice" id="demo-notice" hidden data-i18n="connection.demo">Demo mode · Simulated charger</p>
+        <p class="notice" id="connection-notice" hidden></p>
 
         <main>
         <div class="panel layout" id="panel-home" data-panel="home" role="region" aria-labelledby="page-title">
@@ -97,8 +105,8 @@
                             <g class="gauge-limit" id="gauge-limit"><line x1="173" y1="100" x2="195" y2="100"/></g>
                         </svg>
                         <div class="gauge-center">
-                            <div class="gauge-value" data-text="power">—</div>
-                            <div class="gauge-unit" data-i18n="status.kwNow">kW now</div>
+                            <div class="gauge-value" data-text="current">—</div>
+                            <div class="gauge-unit" data-i18n="status.ampsNow">A now</div>
                         </div>
                         <figcaption class="gauge-caption" data-i18n="status.amps status.max">Amps · <span data-text="maxCurrent">32</span> max</figcaption>
                     </figure>
@@ -107,13 +115,14 @@
                         <div class="eyebrow" data-i18n="status.title">Status</div>
                         <h2 class="state" id="state-heading"><span class="status-dot" aria-hidden="true"></span><span data-text="stateLabel" data-i18n="connection.connecting">Connecting</span></h2>
                         <span class="state-chip" data-text="detail">—</span>
+                        <p class="hint" data-text="homeSchedule" data-empty-hide hidden></p>
+                        <p class="hero-power"><strong data-text="power">—</strong> <span data-i18n="status.kwNow">kW now</span></p>
                         <div class="plug" id="plug" data-plugged="false">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7ZM12 17v5"/></svg>
                             <span data-text="plugLabel">—</span>
                         </div>
                         <dl class="readouts">
                             <div><dt data-i18n="common.voltage">Voltage</dt><dd><span data-text="voltage">—</span><small data-i18n="units.v">V</small></dd></div>
-                            <div><dt data-i18n="common.current">Current</dt><dd><span data-text="current">—</span><small data-i18n="units.a">A</small></dd></div>
                             <div><dt data-i18n="status.limit">Limit</dt><dd><span data-text="limit">—</span><small data-i18n="units.a">A</small></dd></div>
                         </dl>
                     </div>
@@ -148,43 +157,46 @@
                 <fieldset class="control-set">
                     <legend class="visually-hidden" data-i18n="controls.legend">Charging controls</legend>
 
-                    <div class="control">
-                        <div class="control-label" data-i18n="common.charging">Charging</div>
-                        <div class="segmented segmented-icons">
-                            <label><input type="radio" name="charging" value="allowed" data-control="charging"><span data-i18n="common.on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z"/></svg>On</span></label>
-                            <label><input type="radio" name="charging" value="paused" data-control="charging"><span data-i18n="common.off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z"/><path d="M4 4l16 16"/></svg>Off</span></label>
-                        </div>
+                    <div class="charge-action">
+                        <button type="button" id="charging-action" class="solid-button" aria-describedby="charging-hint charging-feedback" disabled data-i18n="controls.allow">Allow charging</button>
+                        <p class="field-feedback" id="charging-feedback" role="status" hidden></p>
+                        <p class="hint" id="charging-hint" hidden data-i18n="controls.allowHint">Schedules and limits still apply.</p>
                     </div>
 
                     <div class="control">
                         <div class="control-row">
                             <label class="control-label" for="current-limit" data-i18n="controls.currentLimit">Current limit</label>
-                            <output class="control-value" for="current-limit"><span data-text="limit" id="current-limit-value">—</span><small data-i18n="units.a">A</small></output>
+                            <span class="current-stepper"><input type="number" id="current-limit-value" aria-describedby="external-limit-note currentSet-feedback" min="7" max="32" step="1" inputmode="numeric" required data-control="currentSet" aria-label="Current limit in amps" data-i18n-aria-label="controls.exactCurrent"><small data-i18n="units.a">A</small></span>
                         </div>
-                        <input type="range" id="current-limit" min="7" max="32" step="1" value="7" data-control="currentSet">
+                        <input type="range" id="current-limit" aria-describedby="external-limit-note currentSet-feedback" min="7" max="32" step="1" value="7" data-control="currentSet">
                         <div class="range-scale"><span data-i18n="units.a"><span data-text="minCurrent">7</span> A</span><span data-i18n="units.a"><span data-text="maxCurrent">32</span> A</span></div>
                         <p class="external-limit" id="external-limit-note" hidden></p>
+                        <p class="field-feedback" id="currentSet-feedback" role="status" hidden></p>
                     </div>
 
-                    <label class="toggle-row">
-                        <span><span class="control-label" data-i18n="controls.chargeNow">Charge now</span><span class="hint" data-i18n="controls.ignoreLimits">Ignore limits and schedules</span></span>
-                        <input type="checkbox" role="switch" data-control="ignoreLimits">
-                    </label>
-                    <label class="toggle-row">
-                        <span><span class="control-label" data-i18n="controls.oneCharge">For one charge only</span><span class="hint" data-i18n="controls.oneChargeHint">Limits come back after this charge</span></span>
-                        <input type="checkbox" role="switch" data-control="oneCharge">
-                    </label>
+                    <div class="override-controls">
+                        <label class="toggle-row">
+                            <span><span class="control-label" data-i18n="controls.chargeNow">Override charging rules</span><span class="hint" data-i18n="controls.ignoreLimits">Ignore limits and schedules</span></span>
+                            <input type="checkbox" role="switch" data-control="ignoreLimits" aria-describedby="ignoreLimits-feedback">
+                        </label>
+                        <p class="field-feedback" id="ignoreLimits-feedback" role="status" hidden></p>
+                        <label class="toggle-row">
+                            <span><span class="control-label" data-i18n="controls.oneCharge">For one charge only</span><span class="hint" data-i18n="controls.oneChargeHint">Restore rules when this charge ends</span></span>
+                            <input type="checkbox" role="switch" data-control="oneCharge" aria-describedby="oneCharge-feedback">
+                        </label>
+                        <p class="field-feedback" id="oneCharge-feedback" role="status" hidden></p>
+                    </div>
                 </fieldset>
 
             </section>
             <section style="--i: 3" class="card chart span-7" aria-labelledby="chart-heading">
                 <header class="card-head">
                     <h2 class="eyebrow" id="chart-heading" data-i18n="connection.live">Live <span class="eyebrow-muted" data-i18n="chart.window">· last 15 min</span></h2>
-                    <div class="tabs" role="tablist" aria-label="Chart series" data-i18n-aria-label="chart.series">
-                        <button type="button" role="tab" aria-selected="true" data-series="power" data-i18n="common.power">Power</button>
-                        <button type="button" role="tab" aria-selected="false" data-series="current" data-i18n="common.current">Current</button>
-                        <button type="button" role="tab" aria-selected="false" data-series="voltage" data-i18n="common.voltage">Voltage</button>
-                        <button type="button" role="tab" aria-selected="false" data-series="temperature" data-i18n="chart.temperature">Temperature</button>
+                    <div class="tabs" role="group" aria-label="Chart series" data-i18n-aria-label="chart.series">
+                        <button type="button" aria-pressed="true" data-series="power" data-i18n="common.power">Power</button>
+                        <button type="button" aria-pressed="false" data-series="current" data-i18n="common.current">Current</button>
+                        <button type="button" aria-pressed="false" data-series="voltage" data-i18n="common.voltage">Voltage</button>
+                        <button type="button" aria-pressed="false" data-series="temperature" data-i18n="chart.temperature">Temperature</button>
                     </div>
                 </header>
                 <div class="chart-readout" id="chart-readout">
@@ -257,6 +269,8 @@
                 </header>
 
                 <p class="warning" id="clock-drift" role="note" hidden></p>
+                <p class="schedule-summary" data-text="scheduleSummary"></p>
+                <p class="hint" data-text="scheduleTransition" data-empty-hide hidden></p>
 
                 <div class="timeline">
                     <span class="timeline-label" data-i18n="schedule.rates">Rates</span>
@@ -277,7 +291,7 @@
                     <span data-i18n="clock.title"><i class="swatch swatch-now"></i>Charger clock</span>
                 </div>
 
-                <fieldset class="rules-grid">
+                <fieldset class="rules-grid" id="schedule-editor" disabled>
                     <legend class="visually-hidden" data-i18n="schedule.legend">Schedules, rates and limits</legend>
 
                     <article class="rule">
@@ -286,10 +300,11 @@
                             <input type="checkbox" role="switch" aria-label="Schedule 1 on" data-control="sh1Enabled" data-i18n-aria-label="schedule.schedule1On">
                         </header>
                         <div class="window">
-                            <input type="time" aria-label="Schedule 1 start" required data-control="sh1Start" data-i18n-aria-label="schedule.schedule1Start">
+                            <label><span data-i18n="schedule.startLabel">Start</span><input type="time" aria-label="Schedule 1 start" required data-control="sh1Start" data-i18n-aria-label="schedule.schedule1Start"></label>
                             <span class="window-arrow" aria-hidden="true">→</span>
-                            <input type="time" aria-label="Schedule 1 end" required data-control="sh1Stop" data-i18n-aria-label="schedule.schedule1End">
+                            <label><span data-i18n="schedule.endLabel">End</span><input type="time" aria-label="Schedule 1 end" required data-control="sh1Stop" data-i18n-aria-label="schedule.schedule1End"></label>
                         </div>
+                        <p class="hint window-summary" data-text="sh1WindowSummary" data-empty-hide hidden></p>
                         <div class="toggle-row compact">
                             <span class="control-label" data-i18n="schedule.currentCap">Current cap</span>
                             <span class="toggle-value">
@@ -312,10 +327,11 @@
                             <input type="checkbox" role="switch" aria-label="Schedule 2 on" data-control="sh2Enabled" data-i18n-aria-label="schedule.schedule2On">
                         </header>
                         <div class="window">
-                            <input type="time" aria-label="Schedule 2 start" required data-control="sh2Start" data-i18n-aria-label="schedule.schedule2Start">
+                            <label><span data-i18n="schedule.startLabel">Start</span><input type="time" aria-label="Schedule 2 start" required data-control="sh2Start" data-i18n-aria-label="schedule.schedule2Start"></label>
                             <span class="window-arrow" aria-hidden="true">→</span>
-                            <input type="time" aria-label="Schedule 2 end" required data-control="sh2Stop" data-i18n-aria-label="schedule.schedule2End">
+                            <label><span data-i18n="schedule.endLabel">End</span><input type="time" aria-label="Schedule 2 end" required data-control="sh2Stop" data-i18n-aria-label="schedule.schedule2End"></label>
                         </div>
+                        <p class="hint window-summary" data-text="sh2WindowSummary" data-empty-hide hidden></p>
                         <div class="toggle-row compact">
                             <span class="control-label" data-i18n="schedule.currentCap">Current cap</span>
                             <span class="toggle-value">
@@ -347,20 +363,22 @@
                             <span class="rate-name" data-i18n="rates.rate2">Rate 2 <span class="rate-badge" data-i18n="common.now">Now</span></span>
                             <input class="rate-input" type="number" min="0" max="9999.99" step="0.01" inputmode="decimal" required aria-label="Rate 2, ₴ per kWh" data-control="rate2" data-i18n-aria-label="rates.rate2Label">
                             <div class="window rate-times">
-                                <input type="time" aria-label="Rate 2 start" required data-control="rate2Start" data-i18n-aria-label="rates.rate2Start">
+                                <label><span data-i18n="schedule.startLabel">Start</span><input type="time" aria-label="Rate 2 start" required data-control="rate2Start" data-i18n-aria-label="rates.rate2Start"></label>
                                 <span class="window-arrow" aria-hidden="true">→</span>
-                                <input type="time" aria-label="Rate 2 end" required data-control="rate2Stop" data-i18n-aria-label="rates.rate2End">
+                                <label><span data-i18n="schedule.endLabel">End</span><input type="time" aria-label="Rate 2 end" required data-control="rate2Stop" data-i18n-aria-label="rates.rate2End"></label>
                             </div>
+                            <p class="hint window-summary" data-text="rate2WindowSummary" data-empty-hide hidden></p>
                         </div>
                         <div class="rate" data-rate="2">
                             <input type="checkbox" role="switch" aria-label="Rate 3 on" data-control="rate3Enabled" data-i18n-aria-label="rates.rate3On">
                             <span class="rate-name" data-i18n="rates.rate3">Rate 3 <span class="rate-badge" data-i18n="common.now">Now</span></span>
                             <input class="rate-input" type="number" min="0" max="9999.99" step="0.01" inputmode="decimal" required aria-label="Rate 3, ₴ per kWh" data-control="rate3" data-i18n-aria-label="rates.rate3Label">
                             <div class="window rate-times">
-                                <input type="time" aria-label="Rate 3 start" required data-control="rate3Start" data-i18n-aria-label="rates.rate3Start">
+                                <label><span data-i18n="schedule.startLabel">Start</span><input type="time" aria-label="Rate 3 start" required data-control="rate3Start" data-i18n-aria-label="rates.rate3Start"></label>
                                 <span class="window-arrow" aria-hidden="true">→</span>
-                                <input type="time" aria-label="Rate 3 end" required data-control="rate3Stop" data-i18n-aria-label="rates.rate3End">
+                                <label><span data-i18n="schedule.endLabel">End</span><input type="time" aria-label="Rate 3 end" required data-control="rate3Stop" data-i18n-aria-label="rates.rate3End"></label>
                             </div>
+                            <p class="hint window-summary" data-text="rate3WindowSummary" data-empty-hide hidden></p>
                         </div>
                     </article>
 
@@ -392,6 +410,11 @@
                     </article>
 
                 </fieldset>
+                <div class="schedule-actions">
+                    <button type="button" class="ghost-button" id="discard-schedule" disabled data-i18n="schedule.discard">Discard changes</button>
+                    <button type="button" class="solid-button" id="apply-schedule" disabled data-i18n="schedule.apply">Apply changes</button>
+                    <p class="field-feedback" id="schedule-feedback" role="status" hidden></p>
+                </div>
             </section>
 
             <section style="--i: 1" class="card clock span-12" aria-labelledby="clock-heading">
@@ -414,7 +437,30 @@
         </div>
 
         <div class="panel layout" id="panel-history" data-panel="history" role="region" aria-labelledby="page-title" hidden>
-            <section style="--i: 0" class="card history-summary span-12" aria-labelledby="history-heading">
+            <div class="history-switch segmented span-12" role="radiogroup" aria-label="History view" data-i18n-aria-label="history.view">
+                <label><input type="radio" name="history-view" value="charges" checked><span data-i18n="history.chargesView">Charges</span></label>
+                <label><input type="radio" name="history-view" value="log"><span data-i18n="history.logView">Charger log</span></label>
+            </div>
+            <section style="--i: 0" class="card charges span-12" data-history-view="charges" aria-labelledby="charges-heading">
+                <header class="card-head">
+                    <h2 class="eyebrow" id="charges-heading" data-i18n="charges.title">Recorded charges</h2>
+                    <span class="card-meta" id="charges-meta"></span>
+                </header>
+                <div class="charge-filter">
+                    <label><span data-i18n="charges.dateFrom">From</span><input type="date" id="charge-from"></label>
+                    <label><span data-i18n="charges.dateTo">To</span><input type="date" id="charge-to"></label>
+                    <button type="button" class="ghost-button" id="clear-charge-dates" data-i18n="charges.clearDates" hidden>Clear dates</button>
+                </div>
+                <p class="charge-totals" id="charge-totals" hidden></p>
+                <p class="empty" id="charges-status" role="status" data-i18n="charges.loading">Loading recorded charges…</p>
+                <div class="charge-head" id="charge-head" aria-hidden="true" hidden>
+                    <span data-i18n="common.started">Started</span><span data-i18n="common.energy">Energy</span><span data-i18n="common.time">Time</span><span data-i18n="common.cost">Cost</span><span></span>
+                </div>
+                <ol class="charge-list" id="charge-list"></ol>
+                <p class="empty" id="charges-empty" hidden data-i18n="charges.empty">No charge recorded yet. The next one will be.</p>
+                <p class="hint history-note" data-i18n="charges.note">The dashboard reads the charger every 10 seconds during a charge and keeps the readings on this computer, so it records only while it is running.</p>
+            </section>
+            <section style="--i: 0" class="card history-summary span-12" data-history-view="log" hidden aria-labelledby="history-heading">
                 <header class="card-head">
                     <h2 class="eyebrow" id="history-heading" data-i18n="history.title">Charger event log</h2>
                     <span class="history-actions">
@@ -432,27 +478,15 @@
                     <div><dt data-i18n="history.powerOns">Power-ons</dt><dd id="history-power">—</dd></div>
                 </dl>
             </section>
-            <section style="--i: 1" class="card charges span-12" aria-labelledby="charges-heading">
+            <section style="--i: 2" class="card history-sessions span-5" data-history-view="log" hidden aria-labelledby="history-sessions-heading">
                 <header class="card-head">
-                    <h2 class="eyebrow" id="charges-heading" data-i18n="charges.title">Recorded charges</h2>
-                    <span class="card-meta" id="charges-meta"></span>
-                </header>
-                <div class="charge-head" aria-hidden="true">
-                    <span data-i18n="common.started">Started</span><span data-i18n="common.energy">Energy</span><span data-i18n="common.time">Time</span><span data-i18n="common.cost">Cost</span><span></span>
-                </div>
-                <ol class="charge-list" id="charge-list"></ol>
-                <p class="empty" id="charges-empty" hidden data-i18n="charges.empty">No charge recorded yet. The next one will be.</p>
-                <p class="hint history-note" data-i18n="charges.note">The dashboard reads the charger every 10 seconds during a charge and keeps the readings on this computer, so it records only while it is running.</p>
-            </section>
-            <section style="--i: 2" class="card history-sessions span-5" aria-labelledby="history-sessions-heading">
-                <header class="card-head">
-                    <h2 class="eyebrow" id="history-sessions-heading" data-i18n="history.chargingSessions">Charging sessions</h2>
+                    <h2 class="eyebrow" id="history-sessions-heading" data-i18n="history.chargingSessions">Estimated sessions</h2>
                 </header>
                 <ol class="history-session-list" id="history-session-list"></ol>
                 <p class="empty" id="history-sessions-empty" hidden data-i18n="history.noSessions">No charging session in the log.</p>
                 <p class="hint history-note" data-i18n="history.energyNote">Energy is the last reading the charger logged. It logs one about every 16 minutes, and only while connected to the cloud, so a short session can have none and any session can have used a little more.</p>
             </section>
-            <section style="--i: 3" class="card history-events span-7" aria-labelledby="history-events-heading">
+            <section style="--i: 3" class="card history-events span-7" data-history-view="log" hidden aria-labelledby="history-events-heading">
                 <header class="card-head">
                     <h2 class="eyebrow" id="history-events-heading" data-i18n="history.events">Events</h2>
                     <div class="segmented history-filter" role="radiogroup" aria-label="Which events" data-i18n-aria-label="history.filterLabel">
@@ -481,23 +515,35 @@
                 <fieldset class="network-grid" id="network-grid" hidden>
                     <legend class="visually-hidden" data-i18n="network.legend">Network settings</legend>
 
-                    <div class="network-bar" data-section="station">
-                        <label class="toggle-row first">
-                            <span>
-                                <span class="control-label" data-i18n="network.connectToWifi">Connect to Wi-Fi</span>
-                                <span class="hint" data-i18n="network.connectToWifiHint">Join one of the networks below. Off leaves only the charger's own hotspot.</span>
-                            </span>
-                            <input type="checkbox" role="switch" data-net="stationEnabled">
-                        </label>
-                        <div class="network-actions">
-                            <button type="button" class="ghost-button" id="scan-button" data-i18n="network.scan">Scan for networks</button>
-                            <button type="button" class="solid-button" data-save="station" disabled data-i18n="network.saveWifi">Save Wi-Fi</button>
+                    <section class="wifi-settings" aria-labelledby="wifi-settings-heading" data-section="station">
+                        <h3 class="eyebrow" id="wifi-settings-heading" data-i18n="network.wifiHeading">Wi-Fi networks</h3>
+                        <p class="network-connection" id="network-connection"></p>
+                        <p class="field-feedback network-feedback" id="network-feedback" data-network-feedback="station" role="status" hidden></p>
+                        <div class="network-bar" data-section="station">
+                            <label class="toggle-row first">
+                                <span>
+                                    <span class="control-label" data-i18n="network.connectToWifi">Connect to Wi-Fi</span>
+                                    <span class="hint" data-i18n="network.connectToWifiHint">Join one of the networks below. Off leaves only the charger's own hotspot.</span>
+                                </span>
+                                <input type="checkbox" role="switch" data-net="stationEnabled">
+                            </label>
+                            <div class="network-actions">
+                                <button type="button" class="ghost-button" id="scan-button" data-i18n="network.scan">Scan for networks</button>
+                                <button type="button" class="solid-button" data-save="station" disabled data-i18n="network.saveWifi">Save Wi-Fi</button>
+                            </div>
                         </div>
-                    </div>
 
-                    <div class="scan-results" id="scan-results" hidden></div>
+                        <div class="scan-results" id="scan-results" hidden></div>
 
-                    <div class="network-slots" id="network-slots" data-section="station"></div>
+                        <div class="network-slots" id="network-slots" data-section="station"></div>
+                        <details class="rule station-addressing" data-section="station">
+                            <summary data-i18n="network.staticIpSettings">Static IP settings</summary>
+                            <p class="rule-note" data-i18n="network.staticIpSettingsHint">Shared by all three networks, used only where static IP is on.</p>
+                            <label class="field-row"><span class="control-label" data-i18n="network.subnetMask">Subnet mask</span><input type="text" inputmode="decimal" autocomplete="off" pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" data-net="netmask"></label>
+                            <label class="field-row"><span class="control-label" data-i18n="network.mainDns">Main DNS</span><input type="text" inputmode="decimal" autocomplete="off" pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" data-net="dns1"></label>
+                            <label class="field-row"><span class="control-label" data-i18n="network.backupDns">Backup DNS</span><input type="text" inputmode="decimal" autocomplete="off" pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" data-net="dns2"></label>
+                        </details>
+                    </section>
 
                     <article class="rule" data-section="hotspot">
                         <header class="rule-head"><h3 data-i18n="network.hotspot">Charger hotspot</h3></header>
@@ -511,14 +557,7 @@
                         <label class="field-row"><span class="control-label" data-i18n="network.password">Password</span><input type="password" minlength="8" maxlength="63" autocomplete="new-password" data-net="hotspotPassword"></label>
                         <label class="field-row"><span class="control-label" data-i18n="network.repeatPassword">Repeat password</span><input type="password" maxlength="63" autocomplete="new-password" data-net="hotspotPasswordRepeat"></label>
                         <button type="button" class="solid-button" data-save="hotspot" disabled data-i18n="network.saveHotspot">Save hotspot</button>
-                    </article>
-
-                    <article class="rule" data-section="station">
-                        <header class="rule-head"><h3 data-i18n="network.staticIpSettings">Static IP settings</h3></header>
-                        <p class="rule-note" data-i18n="network.staticIpSettingsHint">Shared by all three networks, used only where static IP is on.</p>
-                        <label class="field-row"><span class="control-label" data-i18n="network.subnetMask">Subnet mask</span><input type="text" inputmode="decimal" autocomplete="off" pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" data-net="netmask"></label>
-                        <label class="field-row"><span class="control-label" data-i18n="network.mainDns">Main DNS</span><input type="text" inputmode="decimal" autocomplete="off" pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" data-net="dns1"></label>
-                        <label class="field-row"><span class="control-label" data-i18n="network.backupDns">Backup DNS</span><input type="text" inputmode="decimal" autocomplete="off" pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" data-net="dns2"></label>
+                        <p class="field-feedback" data-network-feedback="hotspot" role="status" hidden></p>
                     </article>
 
                     <article class="rule" data-section="pageAccess">
@@ -528,6 +567,7 @@
                         <label class="field-row"><span class="control-label" data-i18n="network.password">Password</span><input type="password" maxlength="32" autocomplete="new-password" data-net="pagePassword"></label>
                         <label class="field-row"><span class="control-label" data-i18n="network.repeatPassword">Repeat password</span><input type="password" maxlength="32" autocomplete="new-password" data-net="pagePasswordRepeat"></label>
                         <button type="button" class="solid-button" data-save="pageAccess" disabled data-i18n="network.saveLogin">Save login</button>
+                        <p class="field-feedback" data-network-feedback="pageAccess" role="status" hidden></p>
                     </article>
                 </fieldset>
 

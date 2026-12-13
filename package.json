@@ -10,6 +10,7 @@
     "scripts": {
         "start": "node --disable-warning=ExperimentalWarning --env-file=.env server.mjs",
         "dev": "node --watch --disable-warning=ExperimentalWarning --env-file=.env server.mjs",
+        "demo": "node --disable-warning=ExperimentalWarning tools/demo.mjs",
         "test": "node --disable-warning=ExperimentalWarning --test"
     }
 }

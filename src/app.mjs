@@ -16,7 +16,7 @@ import { SettingsService } from './services/settings.service.mjs'
 import { StatusService } from './services/status.service.mjs'
 import { WriteService } from './services/write.service.mjs'
 
-export function createApp(config, { log = console.log, logError = console.error } = {}) {
+export function createApp(config, { log = console.log, logError = console.error, demo = false } = {}) {
     const chargerClient = new ChargerClient({ url: config.chargerUrl, user: config.user, password: config.password })
     const database = openDatabase(config.dbFile)
 
@@ -34,7 +34,7 @@ export function createApp(config, { log = console.log, logError = console.error 
     const chargeService = new ChargeService({ chargeRepository, intervalMs: config.recordIntervalMs })
     const recorder = new ChargeRecorder({ chargeRepository, read: () => statusService.watch(), intervalMs: config.recordIntervalMs, log })
 
-    const routes = createRoutes({ statusService, settingsService, networkService, eventLogService, chargeService })
+    const routes = createRoutes({ statusService, settingsService, networkService, eventLogService, chargeService, demo })
     const requestListener = createRequestListener({ routes, serveStatic: createStaticHandler(config.publicDir), logError })
 
     return { requestListener, recorder, chargerOrigin: chargerRepository.origin }

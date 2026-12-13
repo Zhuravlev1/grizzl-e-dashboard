@@ -37,6 +37,18 @@ function dayKeyOf(ms) {
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
+export function filterCharges(charges, from, to) {
+    const rows = charges.filter(({ startedAt }) => {
+        const date = dayKeyOf(startedAt)
+        return (!from || date >= from) && (!to || date <= to)
+    })
+    const sum = (key) => {
+        const amounts = rows.map((charge) => charge[key]).filter(isNumber)
+        return amounts.length > 0 ? amounts.reduce((total, value) => total + value, 0) : null
+    }
+    return { rows, energy: sum('energyKwh'), cost: sum('cost') }
+}
+
 function amount(value, digits, unit) {
     return { value: isNumber(value) ? formatNumber(value, digits) : '—', unit: isNumber(value) ? unit : '' }
 }

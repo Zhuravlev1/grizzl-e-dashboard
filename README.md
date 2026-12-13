@@ -19,12 +19,20 @@ npm start               # or: npm run dev, to restart on changes
 Open http://localhost:8740. With `HOST=0.0.0.0` the server also prints the address to open it
 from a phone on the same Wi-Fi.
 
+### Demo mode
+
+Run `npm run demo` and open **http://127.0.0.1:8752**. The simulated charger has live readings, an
+active charge, completed charges with charts, and sample sessions and events. Try pausing and
+resuming charging, changing the current, applying a schedule, or scanning for Wi-Fi. This mode
+runs locally without a charger or a project `.env`. Its settings and recorded charges reset on
+restart. Stop it with Ctrl+C, or set `DEMO_PORT` if port 8752 is in use.
+
 The page has five tabs: Home (live status, session, quick controls, chart, recent sessions),
-Schedule (windows, rates, limits, the charger clock), History (recorded charges, and sessions and
-events from the charger's own log), Network (Wi-Fi, hotspot, page login) and Advanced (adaptive mode, charger
-options, cloud, device). Each has its own
-address, such as `/#schedule`, so a reload or a bookmark opens the same tab. They sit in a sidebar
-on a wide screen and in a bottom bar on a phone.
+Schedule (windows, rates, limits, the charger clock), History (recorded charges with date filters
+and totals, plus a charger-log view), Network (Wi-Fi, hotspot, page login) and Advanced (adaptive
+mode, charger options, cloud, device). Each has its own
+address, such as `/#schedule`, so a reload or a bookmark opens the same tab. Use the sidebar on a
+wide screen or the floating **Menu** button on a phone.
 
 The page speaks English and Ukrainian, and has a light and a dark theme. The language follows the
 charger's own page language, set under Advanced: UA shows Ukrainian, and EN, FR and SP show English.
@@ -62,11 +70,15 @@ To add a language:
 
 ## Editing
 
-There is no edit mode and no password to enter: every switch, slider, field and picker writes to
-the charger the moment it changes, and a short note confirms it or says why the charger refused.
-Anyone who can open the page can change the charger, so with `HOST=0.0.0.0` that is anyone on the
-home network. A control keeps the value you gave it
-for a few seconds, so the two-second refresh does not flick it back before the charger catches up.
+The Home controls write to the charger when you use them. Pending changes and errors appear beside
+the control. Confirmations appear briefly at the bottom of the screen. The current limit accepts an
+exact amperage as well as slider input. Anyone who can open the page can change the charger, so
+with `HOST=0.0.0.0` that is anyone on the home network.
+
+Schedule, rate and session-limit edits stay in the browser until you select **Apply changes**.
+The charger accepts one setting at a time. If a write fails, the editor shows the result for each
+attempted field and keeps the remaining edits available. The schedule summary follows the charger
+clock and shows the next charging window or rate change.
 
 Some changes ask first, because they cannot be undone or can take the charger off the network:
 resetting a counter, turning every limit and schedule off, a factory reset, and every save on the
@@ -74,8 +86,8 @@ Network tab.
 
 The Network tab works as a form instead. Wi-Fi, hotspot and page login each have their own Save
 button, which lights up once something in that section changed. A password field left empty keeps
-the saved password, and **Scan for networks** lists what the charger can hear, with a button to
-put each one into a slot.
+the saved password. **Scan for networks** lists nearby networks and lets you choose which Wi-Fi
+slot to put one in. If a save restarts the charger, the form checks when it is reachable again.
 
 - **Wi-Fi** saves all three networks, static IP and MAC binding at once. The charger restarts to
   apply it and is off the network for about a minute. If a name or password is wrong, it cannot
@@ -166,7 +178,7 @@ two lines; hovering it, tapping it or the arrow keys read out the values at one 
 or a tap elsewhere puts it back to now. `public/editor.js` sends each write and runs the confirmations and the
 Network forms.
 
-The History tab reads the charger's event log while it is open, once a minute. `src/models/event-log.model.mjs` parses
+History reads the charger's event log once a minute while the Charger log view is open. `src/models/event-log.model.mjs` parses
 the CSV on the server; `public/events.js` rebuilds each charging session from its start, meter
 readings and end, names each event in plain words, groups them by day and folds a run of the same
 event (Wi-Fi lost ×12) into one line. "Key events" hides the cloud chatter (heartbeats, meter

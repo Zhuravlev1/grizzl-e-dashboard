@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 
@@ -52,7 +53,7 @@ function applyForm(target, form, keys) {
     for (const key of keys) if (form.has(key)) target[key] = encodeURIComponent(form.get(key))
 }
 
-export async function startFakeCharger({ user = 'owner', password = 'charger-pass', port = 0 } = {}) {
+export async function startFakeCharger({ user = 'owner', password = 'charger-pass', port = 0, onStatusRead } = {}) {
     const state = {
         main: { ...fixture('main.json'), scanComplete: 0 },
         init: { ...fixture('init.json'), httpUsername: user, httpPassword: password },
@@ -87,6 +88,7 @@ export async function startFakeCharger({ user = 'owner', password = 'charger-pas
         const headerNames = request.rawHeaders.filter((_, index) => index % 2 === 0)
         const read = readers[request.url]
         if (read) {
+            if (request.url === '/main') onStatusRead?.(state.main)
             response.writeHead(200, { 'content-type': 'application/json' })
             return response.end(JSON.stringify(read(state)))
         }
@@ -131,7 +133,7 @@ export async function startFakeCharger({ user = 'owner', password = 'charger-pas
         response.end('')
     }
 
-    await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+    await once(server.listen(port, '127.0.0.1'), 'listening')
     return {
         url: `http://127.0.0.1:${server.address().port}`,
         state,

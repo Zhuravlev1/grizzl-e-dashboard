@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, describe, it } from 'node:test'
 
-import { chargeChart } from '../public/charges.js'
+import { chargeChart, filterCharges } from '../public/charges.js'
 import { chargeIdFor, summarizeCharge, toChargeSample } from '../src/models/charge.model.mjs'
 import { ChargeRepository } from '../src/repositories/charge.repository.mjs'
 import { openDatabase } from '../src/repositories/database.mjs'
@@ -13,6 +13,21 @@ import { ChargeService } from '../src/services/charge.service.mjs'
 
 const minute = 60_000
 const nightStart = Date.parse('2026-12-09T23:00:00+02:00')
+
+describe('charge date filter', () => {
+    it('includes both local date endpoints and leaves unknown totals unknown', () => {
+        const before = { startedAt: new Date(2026, 11, 12, 23, 59).getTime(), energyKwh: 10, cost: 20 }
+        const first = { startedAt: new Date(2026, 11, 13).getTime(), energyKwh: 0, cost: null }
+        const last = { startedAt: new Date(2026, 11, 14, 23, 59).getTime(), energyKwh: 2.5, cost: null }
+        const after = { startedAt: new Date(2026, 11, 15).getTime(), energyKwh: 10, cost: 20 }
+
+        assert.deepEqual(filterCharges([before, first, last, after], '2026-12-13', '2026-12-14'), {
+            rows: [first, last],
+            energy: 2.5,
+            cost: null,
+        })
+    })
+})
 
 function raw(overrides = {}) {
     return {
