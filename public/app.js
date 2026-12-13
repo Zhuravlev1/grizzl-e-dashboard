@@ -242,6 +242,7 @@ const live = {
     chargeSeries: 'current',
     chargeInspectedAt: undefined,
     counterResets: {},
+    latestCharge: null,
 }
 
 function niceStep(atLeast) {
@@ -1186,7 +1187,7 @@ function switchLocale(next) {
     renderPreferences()
     live.timelineKey = ''
     if (live.raw) {
-        const view = toView(live.raw)
+        const view = toView(live.raw, live.latestCharge)
         render(view)
         renderClockDrift(live.raw, view)
     }
@@ -1257,11 +1258,12 @@ async function poll() {
     live.polling = true
     const read = editor.startRead()
     try {
-        const { fetchedAt, data, charger, counterResets, demo } = await getJson('/api/status')
+        const { fetchedAt, data, charger, counterResets, latestCharge, demo } = await getJson('/api/status')
         dom.demoNotice.hidden = !demo
         live.counterResets = counterResets ?? {}
         renderCounterResets()
         live.raw = data
+        live.latestCharge = latestCharge ?? null
         followChargerLanguage(data)
         if (charger && charger !== live.chargerOrigin) {
             live.chargerOrigin = charger
@@ -1269,7 +1271,7 @@ async function poll() {
         }
         live.lastOkAt = Date.now()
         live.lastError = null
-        const view = toView(data)
+        const view = toView(data, live.latestCharge)
         live.view = view
         editor.observeControls(view.controls, read)
         render(view)

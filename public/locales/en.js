@@ -178,7 +178,7 @@ export const en = Object.freeze({
     'session.last': 'Last session',
     'session.startedAt': 'Started at',
     'session.byChargerClock': "by the charger's clock",
-    'session.duration': 'Duration',
+    'session.pluggedIn': 'Plugged in',
     'session.averagePower': 'Average power',
     'session.rateNow': 'Rate now',
 

@@ -99,6 +99,7 @@ const minutesPerDay = 1440
 const secondsPerDay = 86_400
 const sensorMissingBelow = -50
 const liveMatchToleranceSeconds = 180
+const recordedEnergyToleranceKwh = 0.01
 const unsetTimeLimitFrom = 500_000
 const unsetMoneyLimitAbove = 20_000
 const lowestMinVoltage = 150
@@ -330,14 +331,21 @@ function describeLimit(raw, timeline, clockUnavailable, limits) {
     return ''
 }
 
-export function toView(raw) {
+function chargingAveragePower(raw, charge) {
+    if (!charge) return undefined
+    const sessionActive = raw.sessionStarted === 1
+    if (charge.active !== sessionActive) return undefined
+    const sameSession = sessionActive || (isNumber(raw.sessionEnergy) && Math.abs(charge.energyKwh - raw.sessionEnergy) <= recordedEnergyToleranceKwh)
+    return sameSession ? charge.averagePowerKw : undefined
+}
+
+export function toView(raw, latestCharge = null) {
     const state = ChargerStates[raw.state] ?? { label: 'state.unknown', tone: 'idle' }
     const reasons = raw.state === errorState ? ErrorReasons : LimitReasons
     const rates = [raw.tarif, raw.tarifAValue, raw.tarifBValue].map((hundredths) => hundredths / 100)
     const activeRate = isNumber(raw.activeTarif) && raw.activeTarif in rates ? raw.activeTarif : 0
     const signal = signalStrength(raw.RSSI)
-    const sessionHours = raw.sessionTime / 3600
-    const averagePower = sessionHours >= 1 / 60 ? raw.sessionEnergy / sessionHours : undefined
+    const averagePower = chargingAveragePower(raw, latestCharge)
     const adaptive = AdaptiveModes[raw.aiStatus]
     const clockMinutes = Math.floor(chargerSecondsOfDay(raw.systemTime) / 60)
     const timeLimit = limitOrNull(raw.timeLimit, (value) => value >= unsetTimeLimitFrom)

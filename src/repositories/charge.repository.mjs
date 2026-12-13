@@ -40,6 +40,8 @@ export class ChargeRepository {
             unfinished: database.prepare('select id, started_at as startedAt, recorded_from as recordedFrom from charges where ended_at is null order by started_at desc'),
             samples: database.prepare(`select ${sampleColumns.join(', ')} from samples where charge_id = ? order by t`),
             lastSample: database.prepare(`select ${sampleColumns.join(', ')} from samples where charge_id = ? order by t desc limit 1`),
+            latest: database.prepare('select id, started_at as startedAt, recorded_from as recordedFrom, ended_at as endedAt from charges order by started_at desc limit 1'),
+            chargingPower: database.prepare('select avg(kw) as kw from samples where charge_id = ? and a >= ?'),
             recorded: database.prepare(`
                 select c.id, c.started_at as startedAt, c.recorded_from as recordedFrom, c.ended_at as endedAt, count(s.t) as samples
                 from charges c join samples s on s.charge_id = c.id
@@ -79,5 +81,13 @@ export class ChargeRepository {
 
     findLastSample(id) {
         return plain(this.#statements.lastSample.get(id))
+    }
+
+    findLatest() {
+        return plain(this.#statements.latest.get())
+    }
+
+    findChargingPower(id, minAmps) {
+        return this.#statements.chargingPower.get(id, minAmps)?.kw ?? null
     }
 }

@@ -205,6 +205,29 @@ describe('ChargeRecorder', () => {
         assert.equal(charge.endedAt, Date.parse('2026-12-12T01:00:00+02:00'))
     })
 
+    it('averages the power over the readings taken while charging, leaving out the wait for a schedule', async () => {
+        reopen('six.db')
+        const recording = recorder()
+        clock = Date.parse('2026-12-13T21:34:00+02:00')
+        for (const reading of [
+            { sessionTime: 5, sessionEnergy: 0.01, curMeas1: 32, powerMeas: 7000 },
+            { sessionTime: 15, sessionEnergy: 0.03, curMeas1: 28, powerMeas: 6000 },
+            { sessionTime: 25, sessionEnergy: 0.04, curMeas1: 0, powerMeas: 0 },
+            { sessionTime: 35, sessionEnergy: 0.04, curMeas1: 0, powerMeas: 0 },
+        ]) {
+            feed = raw(reading)
+            await recording.tick()
+            clock += 10_000
+        }
+
+        assert.deepEqual(charges.latest(), { active: true, energyKwh: 0.04, averagePowerKw: 6.5 })
+    })
+
+    it('has no latest charge before it records one', () => {
+        reopen('seven.db')
+        assert.equal(charges.latest(), null)
+    })
+
     it('refuses an id that is not a recorded charge', () => {
         reopen('five.db')
         assert.equal(charges.detail('../../.env'), null)

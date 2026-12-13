@@ -120,6 +120,14 @@ export function summarizeCharge(charge, samples, { intervalMs = 10_000 } = {}) {
     }
 }
 
+export function outlineLatestCharge(charge, lastSample, chargingPowerKw) {
+    return {
+        active: charge.endedAt === null,
+        energyKwh: roundTo(lastSample.kwh, 3),
+        averagePowerKw: roundTo(chargingPowerKw, 2),
+    }
+}
+
 export function outlineCharge(charge, lastSample, { intervalMs = 10_000 } = {}) {
     return {
         id: charge.id,

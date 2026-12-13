@@ -1,4 +1,4 @@
-import { outlineCharge, summarizeCharge } from '../models/charge.model.mjs'
+import { chargingAmps, outlineCharge, outlineLatestCharge, summarizeCharge } from '../models/charge.model.mjs'
 
 export class ChargeService {
     #chargeRepository
@@ -13,6 +13,13 @@ export class ChargeService {
         return this.#chargeRepository
             .findRecorded()
             .map((charge) => outlineCharge(charge, this.#chargeRepository.findLastSample(charge.id), { intervalMs: this.#intervalMs }))
+    }
+
+    latest() {
+        const charge = this.#chargeRepository.findLatest()
+        const lastSample = charge && this.#chargeRepository.findLastSample(charge.id)
+        if (!lastSample) return null
+        return outlineLatestCharge(charge, lastSample, this.#chargeRepository.findChargingPower(charge.id, chargingAmps))
     }
 
     detail(id) {

@@ -178,7 +178,7 @@ export const uk = Object.freeze({
     'session.last': 'Остання сесія',
     'session.startedAt': 'Почалася о',
     'session.byChargerClock': 'за годинником зарядки',
-    'session.duration': 'Тривалість',
+    'session.pluggedIn': 'Підключено',
     'session.averagePower': 'Середня потужність',
     'session.rateNow': 'Тариф зараз',
 

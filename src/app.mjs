@@ -27,11 +27,11 @@ export function createApp(config, { log = console.log, logError = console.error,
 
     const counterService = new CounterService({ counterResetRepository })
     const writeService = new WriteService({ chargerRepository, log })
-    const statusService = new StatusService({ chargerRepository, counterService })
+    const chargeService = new ChargeService({ chargeRepository, intervalMs: config.recordIntervalMs })
+    const statusService = new StatusService({ chargerRepository, counterService, chargeService })
     const settingsService = new SettingsService({ chargerRepository, writeService, counterService })
     const networkService = new NetworkService({ chargerRepository, writeService, credentialsRepository, loginCheckTimeoutMs: config.loginCheckTimeoutMs })
     const eventLogService = new EventLogService({ chargerRepository })
-    const chargeService = new ChargeService({ chargeRepository, intervalMs: config.recordIntervalMs })
     const recorder = new ChargeRecorder({ chargeRepository, read: () => statusService.watch(), intervalMs: config.recordIntervalMs, log })
 
     const routes = createRoutes({ statusService, settingsService, networkService, eventLogService, chargeService, demo })

@@ -200,6 +200,46 @@ describe('why the charger holds back', () => {
     })
 })
 
+describe('average power while charging', () => {
+    for (const { case: name, patch, latestCharge, expected } of [
+        {
+            case: 'the running session is being recorded',
+            patch: { sessionStarted: 1 },
+            latestCharge: { active: true, energyKwh: 2.8, averagePowerKw: 6.5 },
+            expected: '6.50',
+        },
+        {
+            case: 'the running session has not charged while recorded',
+            patch: { sessionStarted: 1 },
+            latestCharge: { active: true, energyKwh: 0.06, averagePowerKw: null },
+            expected: '—',
+        },
+        {
+            case: 'the last session ended with the energy the charger reports',
+            patch: { sessionStarted: 0, sessionEnergy: 12.345 },
+            latestCharge: { active: false, energyKwh: 12.345, averagePowerKw: 6.81 },
+            expected: '6.81',
+        },
+        {
+            case: 'the last session was not the one the dashboard recorded',
+            patch: { sessionStarted: 0, sessionEnergy: 9.5 },
+            latestCharge: { active: false, energyKwh: 12.345, averagePowerKw: 6.81 },
+            expected: '—',
+        },
+        {
+            case: 'a session runs but the dashboard only has a finished charge',
+            patch: { sessionStarted: 1 },
+            latestCharge: { active: false, energyKwh: 2.886, averagePowerKw: 6.81 },
+            expected: '—',
+        },
+        { case: 'the dashboard recorded nothing', patch: { sessionStarted: 1 }, latestCharge: null, expected: '—' },
+    ]) {
+        it(`shows ${expected} when ${name}`, () => {
+            assert.equal(toView({ ...snapshot, ...patch }, latestCharge).text.sessionAvgPower, expected)
+        })
+    }
+})
+
 describe('limits the charger reports as unset', () => {
     for (const { case: name, raw, shown, hours, minutes, money } of [
         { case: 'a time limit of 500000 s or more', raw: { timeLimit: 500_000 }, shown: { timeLimit: 'Not set' }, hours: '', minutes: '' },
