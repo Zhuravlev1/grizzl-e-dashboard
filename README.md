@@ -6,18 +6,94 @@ through its own web API.
 The page shows live readings, session history and every setting with its current value, and every
 control changes the charger directly.
 
-## Run
+## Quick start
 
-Needs Node 22.13 or newer, and nothing else: it stores recorded charges with Node's built-in
-`node:sqlite`. That runs on a Raspberry Pi with a 64-bit OS too.
+You need:
+
+- **Node.js 22.13 or newer.** Check with `node --version`. The project has no dependencies, so there
+  is no `npm install`: recorded charges go into Node's built-in `node:sqlite`.
+- **The charger's address on your network**, such as `http://192.168.1.69`. Find it in your router's
+  list of connected devices. Give the charger a fixed address (a DHCP reservation) in the router, so
+  the address in `.env` stays right.
+- **The login of the charger's own web page,** the user name and password it asks for when you open
+  that address in a browser.
+
+Any computer on the same network as the charger can run it: a laptop, a Mac mini, a Raspberry Pi with
+a 64-bit OS.
 
 ```bash
-cp .env.example .env    # then fill in the charger's address and web login
-npm start               # or: npm run dev, to restart on changes
+git clone <this repository> grizzl-e-dashboard
+cd grizzl-e-dashboard
+cp .env.example .env    # then fill in CHARGER_URL, CHARGER_USER and CHARGER_PASSWORD
+npm start               # or: npm run dev, to restart when a file changes
 ```
 
-Open http://localhost:8740. With `HOST=0.0.0.0` the server also prints the address to open it
-from a phone on the same Wi-Fi.
+Open http://localhost:8740. To try the page without a charger, run `npm run demo` instead (see
+[Demo mode](#demo-mode)).
+
+### Configuration
+
+`.env` is read at start. It holds the charger's login, so it stays out of git.
+
+| Variable                 | Default            | What it does                                                        |
+| ------------------------ | ------------------ | ------------------------------------------------------------------- |
+| `CHARGER_URL`            | required           | The charger's address, such as `http://192.168.1.69`                |
+| `CHARGER_USER`           | required           | The user name of the charger's web page                             |
+| `CHARGER_PASSWORD`       | required           | Its password                                                        |
+| `HOST`                   | `127.0.0.1`        | `0.0.0.0` opens the page to phones and other computers on the Wi-Fi |
+| `PORT`                   | `8740`             | The port the page is served on                                      |
+| `DB_FILE`                | `data/charges.db`  | Where recorded charges are kept                                     |
+| `RECORD_INTERVAL_MS`     | `10000`            | How often a charge is recorded                                      |
+| `LOGIN_CHECK_TIMEOUT_MS` | `45000`            | How long a page-login change waits for the charger to come back     |
+| `ENV_FILE`               | `.env`             | The file a page-login change writes the new login into              |
+| `DEMO_PORT`              | `8752`             | The port of `npm run demo`                                          |
+
+With `HOST=0.0.0.0` the server prints the address to open from a phone on the same Wi-Fi, such as
+`http://192.168.1.0:8740`. The page has no login of its own: anyone who can open it can change the
+charger. Keep it on your home network and never forward its port on the router. To reach it from
+outside, use a VPN to your home network.
+
+### Keep it running
+
+The dashboard records charges only while the server runs, so on an always-on computer start it as a
+service. On a Raspberry Pi or any Linux with systemd, save this as
+`/etc/systemd/system/grizzl-e.service`, with your own user and folder:
+
+```ini
+[Unit]
+Description=Grizzl-E dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/grizzl-e-dashboard
+ExecStart=/usr/bin/npm start
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now grizzl-e
+journalctl -u grizzl-e -f    # the log
+```
+
+If Node came from nvm, put the full path of its `npm` in `ExecStart` (`which npm` prints it).
+
+### Update
+
+```bash
+git pull
+sudo systemctl restart grizzl-e    # or stop npm start with Ctrl+C and start it again
+```
+
+Then reload the page. A restart is needed whenever something under `src/` changed; a change to the
+page alone (`public/`) shows after a reload. `.env` and the recorded charges in `data/` are not in
+git, so a pull keeps them.
 
 ### Demo mode
 
@@ -27,12 +103,52 @@ resuming charging, changing the current, applying a schedule, or scanning for Wi
 runs locally without a charger or a project `.env`. Its settings and recorded charges reset on
 restart. Stop it with Ctrl+C, or set `DEMO_PORT` if port 8752 is in use.
 
+### Troubleshooting
+
+- **`Missing CHARGER_URL, …`** at start: `.env` is missing or incomplete. Copy `.env.example` to
+  `.env` and fill it in.
+- **`Port 8740 is taken`**: another program uses the port. Set `PORT` in `.env` to a free one.
+- **`No such built-in module: node:sqlite`**: Node is older than 22.13. Update it.
+- **The page stays on "Connecting" or goes offline**: open `CHARGER_URL` in a browser on the same
+  computer. If the charger's own page does not open, the address is wrong or the charger left the
+  Wi-Fi; if it asks for a login that `.env` does not match, fix `.env` and restart.
+- **Readings stall now and then**: the charger serves one connection at a time and drops the one in
+  progress when another arrives. Close the charger's own page in other tabs while the dashboard runs.
+- **A phone cannot open the page**: set `HOST=0.0.0.0`, restart, and use the address the server
+  prints. On a Mac, allow incoming connections for Node when macOS asks.
+
+## Using the page
+
 The page has five tabs: Home (live status, session, quick controls, chart, recent sessions),
 Schedule (windows, rates, limits, the charger clock), History (recorded charges with date filters
 and totals, plus a charger-log view), Network (Wi-Fi, hotspot, page login) and Advanced (adaptive
-mode, charger options, cloud, device). Each has its own
-address, such as `/#schedule`, so a reload or a bookmark opens the same tab. Use the sidebar on a
-wide screen or the floating **Menu** button on a phone.
+mode, charger options, cloud, device). Each has its own address, such as `/#schedule`, so a reload
+or a bookmark opens the same tab. Use the sidebar on a wide screen or the floating **Menu** button
+on a phone; the button slides away while you scroll down and comes back when you scroll up. The logo
+always leads back to Home.
+
+When the charger holds a charge back, Home says why under the status: the limit's name, and a line
+on what it means, such as when the schedule window opens and how long until then, or which session
+limit was reached. Select the limit to open the page where it is set: Schedule for schedules and
+session limits, Advanced for adaptive mode.
+
+The session card counts the way the charger does: a session runs from plug-in to unplug, waiting
+for a schedule included, so **Plugged in** is that whole time. **Average power** counts only the
+readings the dashboard recorded while current flowed (0.5 A or more), so a wait does not pull it
+down; it shows "—" until the dashboard has recorded some charging in that session.
+
+### Good to know
+
+- **The cloud overrides the schedule.** With **Connect to the cloud** on (Advanced), the Grizzl-E
+  cloud starts a charge within seconds of connecting, and the charger's own schedule does not stop
+  it. Seen on firmware GRM070A-R3.06.0. Keep the cloud off to charge by the schedules set here;
+  with it on, the Grizzl-E app decides when the car charges.
+- **A pause wins over the schedule.** **Pause charging** stops the charger until you select
+  **Allow charging**, whatever the schedule says. After that the schedule applies again.
+- **The cloud can hold the current.** While it does, Home shows "External limit" and the current
+  limit here is locked; change it in the app.
+
+## Languages and themes
 
 The page speaks English and Ukrainian, and has a light and a dark theme. The language follows the
 charger's own page language, set under Advanced: UA shows Ukrainian, and EN, FR and SP show English.
@@ -206,6 +322,11 @@ The History tab lists the recorded charges; one opens with a chart (current, pow
 temperature), the totals, average current, peak power, the voltage range, the time plugged in
 against the time actually charging, and the energy and cost under each rate. The split by rate
 follows which rate the charger reported as active at each reading, and the cost is the charger's own.
+
+`/api/status` also returns `latestCharge`, the newest recorded charge with its average power over
+the readings taken while charging, for the Home session card. The page uses it only when it is the
+session the charger reports: still open while a session runs, or ending with the same energy once it
+has ended.
 
 It records only while the server runs. Started part-way into a charge, it carries on: what came
 before it is one sum, and the detail says how far in it began. Restarted during a charge, it carries
